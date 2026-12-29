@@ -1,7 +1,10 @@
 .gradle/
-**/build/
 .idea/
 local.properties
+**/build/
+node_modules/
+backend/node_modules/
+backend/.env
 *.iml
 .DS_Store
 *.jks
