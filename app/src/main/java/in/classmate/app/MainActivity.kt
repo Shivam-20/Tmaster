@@ -185,6 +185,7 @@ private fun AttendancePage(vm: ClassMateViewModel) {
                 .forEach { student -> put(student.id, vm.attendance.firstOrNull { it.studentId == student.id }?.present ?: true) }
         }
     }
+    Column(Modifier.fillMaxSize()) {
     Text("Attendance", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(8.dp))
     if (vm.role == "Tutor") {
@@ -260,8 +261,8 @@ private fun AttendancePage(vm: ClassMateViewModel) {
         Button(onClick = { vm.saveTodayAttendance(present) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Save attendance") }
     }
     if (vm.message.isNotBlank()) Text(vm.message, color = Teal, modifier = Modifier.padding(top = 6.dp))
+    }
 }
-
 @Composable
 private fun AttendanceMarkButton(label: String, description: String, selected: Boolean, color: Color, onClick: () -> Unit) {
     Button(
