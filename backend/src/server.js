@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -15,6 +16,110 @@ const classes = db.collection('classes');
 const students = db.collection('students');
 const attendance = db.collection('attendance');
 const payments = db.collection('payments');
+
+const cleanText = (value, max) => String(value ?? '').trim().slice(0, max);
+const has = (body, key) => Object.prototype.hasOwnProperty.call(body, key);
+const validFee = value => Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 1_000_000;
+const validDate = value => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value && parsed <= new Date();
+};
+
+function parseOptionalText(body, key, max, label) {
+  if (!has(body, key)) return {};
+  const raw = body[key];
+  if (raw == null) return { value: null };
+  if (typeof raw !== 'string') return { error: `${label} is invalid.` };
+  if (raw.trim().length > max) return { error: `${label} is too long.` };
+  return { value: raw.trim() || null };
+}
+
+function parseOptionalPhone(body, key, label) {
+  if (!has(body, key)) return {};
+  const raw = body[key];
+  if (raw == null || String(raw).trim() === '') return { value: null };
+  const digits = String(raw).replace(/\D/g, '');
+  if (!/^\d{10}$/.test(digits)) return { error: `${label} must be a 10-digit mobile number.` };
+  return { value: digits };
+}
+
+function parseClassInput(body, { partial = false } = {}) {
+  const fields = {};
+  if (!partial || has(body, 'name')) {
+    const name = cleanText(body.name, 120);
+    if (!name) return { error: 'Class name is required.' };
+    fields.name = name;
+  }
+  if (!partial || has(body, 'subjects')) {
+    if (body.subjects != null && typeof body.subjects !== 'string') return { error: 'Subjects are invalid.' };
+    fields.subjects = cleanText(body.subjects, 240);
+  }
+  if (!partial || has(body, 'scheduleText')) {
+    if (body.scheduleText != null && typeof body.scheduleText !== 'string') return { error: 'Schedule is invalid.' };
+    fields.schedule_text = cleanText(body.scheduleText, 160);
+  }
+  if (!partial || has(body, 'monthlyFee')) {
+    if (!validFee(body.monthlyFee)) return { error: 'Enter a valid monthly fee.' };
+    fields.monthly_fee = Number(body.monthlyFee);
+  }
+  return { fields };
+}
+
+function parseStudentInput(body, { partial = false } = {}) {
+  const fields = {};
+  if (!partial || has(body, 'name')) {
+    const name = cleanText(body.name, 120);
+    if (!name) return { error: 'Student name is required.' };
+    fields.name = name;
+  }
+  if (!partial || has(body, 'classId')) {
+    const raw = body.classId;
+    if (raw == null || raw === '') fields.class_id = null;
+    else {
+      const classId = Number(raw);
+      if (!Number.isSafeInteger(classId) || classId < 1) return { error: 'Invalid class.' };
+      fields.class_id = classId;
+    }
+  }
+  if (!partial || has(body, 'monthlyFee')) {
+    const fee = partial ? body.monthlyFee : (body.monthlyFee ?? 0);
+    if (!validFee(fee)) return { error: 'Enter a valid monthly fee.' };
+    fields.monthly_fee = Number(fee);
+  }
+  const guardianName = parseOptionalText(body, 'guardianName', 120, 'Guardian name');
+  if (guardianName.error) return guardianName;
+  if ('value' in guardianName) fields.guardian_name = guardianName.value;
+  const guardianPhone = parseOptionalPhone(body, 'guardianPhone', 'Guardian phone');
+  if (guardianPhone.error) return guardianPhone;
+  if ('value' in guardianPhone) fields.guardian_phone = guardianPhone.value;
+  const alternatePhone = parseOptionalPhone(body, 'alternatePhone', 'Alternate phone');
+  if (alternatePhone.error) return alternatePhone;
+  if ('value' in alternatePhone) fields.alternate_phone = alternatePhone.value;
+  const address = parseOptionalText(body, 'address', 300, 'Address');
+  if (address.error) return address;
+  if ('value' in address) fields.address = address.value;
+  if (!partial || has(body, 'dateOfBirth')) {
+    const raw = body.dateOfBirth;
+    if (raw == null || raw === '') fields.date_of_birth = null;
+    else if (typeof raw === 'string' && validDate(raw)) fields.date_of_birth = raw;
+    else return { error: 'Enter a valid date of birth.' };
+  }
+  return { fields };
+}
+
+const presentStudent = (row, className) => ({
+  id: row.id,
+  name: row.name,
+  class_id: row.class_id ?? null,
+  class_name: className ?? null,
+  date_of_birth: row.date_of_birth ?? null,
+  address: row.address ?? null,
+  guardian_name: row.guardian_name ?? null,
+  guardian_phone: row.guardian_phone ?? null,
+  alternate_phone: row.alternate_phone ?? null,
+  monthly_fee: row.monthly_fee ?? 0,
+});
 
 app.use(helmet());
 app.use(cors({ origin: process.env.CORS_ORIGIN?.split(',') ?? false }));
@@ -86,11 +191,34 @@ app.get('/api/v1/students', requireAuth, async (req, res, next) => {
     const filter = req.account.role === 'tutor'
       ? { tutor_id: req.account.id, active: true }
       : { id: req.account.student_id, active: true };
+    if (req.account.role === 'tutor' && req.query.classId != null && req.query.classId !== '') {
+      const classId = Number(req.query.classId);
+      if (!Number.isSafeInteger(classId) || classId < 1) return res.status(400).json({ error: 'Invalid class.' });
+      filter.class_id = classId;
+    }
+    if (req.account.role === 'tutor' && typeof req.query.q === 'string' && req.query.q.trim()) {
+      const needle = req.query.q.trim().slice(0, 60).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.$or = [{ name: { $regex: needle, $options: 'i' } }, { guardian_name: { $regex: needle, $options: 'i' } }];
+    }
     const rows = await students.find(filter).sort({ name: 1 }).toArray();
     const classIds = [...new Set(rows.map(row => row.class_id).filter(Number.isSafeInteger))];
     const classRows = classIds.length ? await classes.find({ id: { $in: classIds } }, { projection: { id: 1, name: 1 } }).toArray() : [];
     const classNames = new Map(classRows.map(row => [row.id, row.name]));
-    res.json(rows.map(row => ({ id: row.id, name: row.name, class_id: row.class_id ?? null, class_name: classNames.get(row.class_id) ?? null })));
+    res.json(rows.map(row => presentStudent(row, classNames.get(row.class_id))));
+  } catch (error) { next(error); }
+});
+
+app.get('/api/v1/students/:id', requireAuth, async (req, res, next) => {
+  try {
+    const studentId = Number(req.params.id);
+    if (!Number.isSafeInteger(studentId) || studentId < 1) return res.status(400).json({ error: 'Invalid student.' });
+    const row = await students.findOne({ id: studentId, active: true });
+    const canView = row && (req.account.role === 'tutor'
+      ? row.tutor_id === req.account.id
+      : req.account.student_id === row.id);
+    if (!canView) return res.status(404).json({ error: 'Student not found.' });
+    const classRow = row.class_id == null ? null : await classes.findOne({ id: row.class_id, tutor_id: row.tutor_id }, { projection: { name: 1 } });
+    res.json(presentStudent(row, classRow?.name ?? null));
   } catch (error) { next(error); }
 });
 
@@ -104,24 +232,64 @@ app.get('/api/v1/classes', requireAuth, async (req, res, next) => {
 
 app.post('/api/v1/classes', requireAuth, requireTutor, async (req, res, next) => {
   try {
-    const { name, subjects = '', scheduleText = '', monthlyFee } = req.body;
-    if (!String(name ?? '').trim() || !Number.isFinite(Number(monthlyFee)) || Number(monthlyFee) < 0) return res.status(400).json({ error: 'Class name and valid monthly fee are required.' });
+    const parsed = parseClassInput(req.body ?? {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
     const id = await nextId('classes');
-    await classes.insertOne({ id, tutor_id: req.account.id, name: name.trim(), subjects: String(subjects), schedule_text: String(scheduleText), monthly_fee: Number(monthlyFee), active: true, created_at: new Date() });
+    await classes.insertOne({ id, tutor_id: req.account.id, ...parsed.fields, active: true, created_at: new Date() });
     res.status(201).json({ id });
+  } catch (error) { next(error); }
+});
+
+app.put('/api/v1/classes/:id', requireAuth, requireTutor, async (req, res, next) => {
+  try {
+    const classId = Number(req.params.id);
+    if (!Number.isSafeInteger(classId) || classId < 1) return res.status(400).json({ error: 'Invalid class.' });
+    const existing = await classes.findOne({ id: classId, tutor_id: req.account.id, active: true });
+    if (!existing) return res.status(404).json({ error: 'Class not found.' });
+    const parsed = parseClassInput(req.body ?? {}, { partial: true });
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    if (Object.keys(parsed.fields).length) {
+      await classes.updateOne({ _id: existing._id, tutor_id: req.account.id }, { $set: { ...parsed.fields, updated_at: new Date() } });
+    }
+    res.json({ id: existing.id });
   } catch (error) { next(error); }
 });
 
 app.post('/api/v1/students', requireAuth, requireTutor, async (req, res, next) => {
   try {
-    const { name, classId = null, guardianName = null, guardianPhone = null, monthlyFee = 0 } = req.body;
-    if (!String(name ?? '').trim() || !Number.isFinite(Number(monthlyFee)) || Number(monthlyFee) < 0) return res.status(400).json({ error: 'Student name and valid fee are required.' });
-    const parsedClassId = classId == null ? null : Number(classId);
-    if (parsedClassId != null && !Number.isSafeInteger(parsedClassId)) return res.status(400).json({ error: 'Invalid class.' });
-    if (parsedClassId != null && !await classes.findOne({ id: parsedClassId, tutor_id: req.account.id, active: true })) return res.status(404).json({ error: 'Class not found.' });
+    const parsed = parseStudentInput(req.body ?? {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    if (parsed.fields.class_id != null && !await classes.findOne({ id: parsed.fields.class_id, tutor_id: req.account.id, active: true })) return res.status(404).json({ error: 'Class not found.' });
     const id = await nextId('students');
-    await students.insertOne({ id, tutor_id: req.account.id, class_id: parsedClassId, name: name.trim(), guardian_name: guardianName, guardian_phone: guardianPhone, monthly_fee: Number(monthlyFee), active: true, created_at: new Date() });
+    await students.insertOne({
+      id,
+      tutor_id: req.account.id,
+      ...parsed.fields,
+      date_of_birth: parsed.fields.date_of_birth ?? null,
+      address: parsed.fields.address ?? null,
+      guardian_name: parsed.fields.guardian_name ?? null,
+      guardian_phone: parsed.fields.guardian_phone ?? null,
+      alternate_phone: parsed.fields.alternate_phone ?? null,
+      active: true,
+      created_at: new Date(),
+    });
     res.status(201).json({ id });
+  } catch (error) { next(error); }
+});
+
+app.put('/api/v1/students/:id', requireAuth, requireTutor, async (req, res, next) => {
+  try {
+    const studentId = Number(req.params.id);
+    if (!Number.isSafeInteger(studentId) || studentId < 1) return res.status(400).json({ error: 'Invalid student.' });
+    const existing = await students.findOne({ id: studentId, tutor_id: req.account.id, active: true });
+    if (!existing) return res.status(404).json({ error: 'Student not found.' });
+    const parsed = parseStudentInput(req.body ?? {}, { partial: true });
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    if (parsed.fields.class_id != null && !await classes.findOne({ id: parsed.fields.class_id, tutor_id: req.account.id, active: true })) return res.status(404).json({ error: 'Class not found.' });
+    if (Object.keys(parsed.fields).length) {
+      await students.updateOne({ _id: existing._id, tutor_id: req.account.id }, { $set: { ...parsed.fields, updated_at: new Date() } });
+    }
+    res.json({ id: existing.id });
   } catch (error) { next(error); }
 });
 
@@ -201,5 +369,9 @@ app.use((error, _req, res, _next) => {
   res.status(error.status ?? 500).json({ error: error.status ? error.message : 'Something went wrong.' });
 });
 
-const port = Number(process.env.PORT ?? 3000);
-app.listen(port, () => console.info(`ClassMate API listening on :${port}`));
+export { app };
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const port = Number(process.env.PORT ?? 3000);
+  app.listen(port, () => console.info(`ClassMate API listening on :${port}`));
+}

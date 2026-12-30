@@ -6,7 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,6 +30,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 private val Ink = Color(0xFF162B3D)
 private val Teal = Color(0xFF087E77)
@@ -55,37 +59,59 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
     var selectedClassId by mutableStateOf<Long?>(null)
     var message by mutableStateOf("")
     private val api = Api.client
+    private fun bearer() = "Bearer ${token.orEmpty()}"
+    private fun errorText(error: Exception, fallback: String): String {
+        if (error is retrofit2.HttpException) {
+            val body = runCatching { error.response()?.errorBody()?.string() }.getOrNull()
+            val serverMessage = runCatching { JSONObject(body.orEmpty()).optString("error") }.getOrNull()
+            if (!serverMessage.isNullOrBlank()) return serverMessage
+        }
+        return error.message ?: fallback
+    }
 
     fun requestCode() = viewModelScope.launch {
         try { api.requestOtp(OtpRequest(phone, role.lowercase())); message = "Code sent if this account is registered." }
-        catch (e: Exception) { message = e.message ?: "Could not request a code." }
+        catch (e: Exception) { message = errorText(e, "Could not request a code.") }
     }
     fun signIn() = viewModelScope.launch {
         try {
             val result = api.verifyOtp(VerifyRequest(phone, role.lowercase(), otp))
             token = result.token; tokenStore.write(result.token, role); page = if (role == "Tutor") "Dashboard" else "Home"; loadStudents(); loadClasses(); loadAttendance(); loadPayments()
-        } catch (e: Exception) { message = e.message ?: "Sign-in failed." }
+        } catch (e: Exception) { message = errorText(e, "Sign-in failed.") }
     }
     fun loadStudents() = viewModelScope.launch {
-        try { students = api.students("Bearer ${token.orEmpty()}") }
-        catch (e: Exception) { message = e.message ?: "Could not load students." }
+        try { students = api.students(bearer()) }
+        catch (e: Exception) { message = errorText(e, "Could not load students.") }
     }
-    fun loadClasses() = viewModelScope.launch { try { classes = api.classes("Bearer ${token.orEmpty()}"); if (selectedClassId == null) selectedClassId = classes.firstOrNull()?.id } catch (e: Exception) { message = e.message ?: "Could not load classes." } }
-    fun loadAttendance() = viewModelScope.launch { try { attendance = api.attendance("Bearer ${token.orEmpty()}", if (role == "Tutor") LocalDate.now().toString() else null, if (role == "Tutor") selectedClassId else null) } catch (e: Exception) { message = e.message ?: "Could not load attendance." } }
-    fun loadPayments() = viewModelScope.launch { try { payments = api.payments("Bearer ${token.orEmpty()}") } catch (e: Exception) { message = e.message ?: "Could not load fees." } }
-    fun signOut() { tokenStore.clear(); token = null; page = "Dashboard" }
-    fun addStudent(name: String, fee: Double) = viewModelScope.launch {
-        try { api.addStudent("Bearer ${token.orEmpty()}", StudentCreate(name.trim(), selectedClassId, fee)); loadStudents(); message = "Student added." }
-        catch (e: Exception) { message = e.message ?: "Could not add student." }
+    fun loadClasses() = viewModelScope.launch {
+        try {
+            classes = api.classes(bearer())
+            if (selectedClassId == null || classes.none { it.id == selectedClassId }) selectedClassId = classes.firstOrNull()?.id
+        } catch (e: Exception) { message = errorText(e, "Could not load classes.") }
+    }
+    fun loadAttendance() = viewModelScope.launch { try { attendance = api.attendance(bearer(), if (role == "Tutor") LocalDate.now().toString() else null, if (role == "Tutor") selectedClassId else null) } catch (e: Exception) { message = errorText(e, "Could not load attendance.") } }
+    fun loadPayments() = viewModelScope.launch { try { payments = api.payments(bearer()) } catch (e: Exception) { message = errorText(e, "Could not load fees.") } }
+    fun signOut() { tokenStore.clear(); token = null; page = "Dashboard"; message = "" }
+    fun saveClass(id: Long?, input: ClassInput) = viewModelScope.launch {
+        try {
+            if (id == null) api.addClass(bearer(), input) else api.updateClass(bearer(), id, input)
+            loadClasses(); message = if (id == null) "Class added." else "Class updated."
+        } catch (e: Exception) { message = errorText(e, "Could not save class.") }
+    }
+    fun saveStudent(id: Long?, input: StudentInput) = viewModelScope.launch {
+        try {
+            if (id == null) api.addStudent(bearer(), input) else api.updateStudent(bearer(), id, input)
+            loadStudents(); message = if (id == null) "Student added." else "Student updated."
+        } catch (e: Exception) { message = errorText(e, "Could not save student.") }
     }
     fun saveTodayAttendance(present: Map<Long, Boolean>) = viewModelScope.launch {
         val classId = selectedClassId ?: return@launch
-        try { api.saveAttendance("Bearer ${token.orEmpty()}", AttendanceSave(classId, LocalDate.now().toString(), records = present.map { AttendanceRow(it.key, it.value) })); loadAttendance(); message = "Attendance saved." }
-        catch (e: Exception) { message = e.message ?: "Could not save attendance." }
+        try { api.saveAttendance(bearer(), AttendanceSave(classId, LocalDate.now().toString(), records = present.map { AttendanceRow(it.key, it.value) })); loadAttendance(); message = "Attendance saved." }
+        catch (e: Exception) { message = errorText(e, "Could not save attendance.") }
     }
     fun addPayment(studentId: Long, amount: Double) = viewModelScope.launch {
-        try { api.addPayment("Bearer ${token.orEmpty()}", PaymentCreate(studentId, YearMonth.now().toString(), amount, "cash")); loadPayments(); message = "Payment recorded." }
-        catch (e: Exception) { message = e.message ?: "Could not record payment." }
+        try { api.addPayment(bearer(), PaymentCreate(studentId, YearMonth.now().toString(), amount, "cash")); loadPayments(); message = "Payment recorded." }
+        catch (e: Exception) { message = errorText(e, "Could not record payment.") }
     }
 }
 
@@ -118,9 +144,9 @@ private fun AppShell(vm: ClassMateViewModel) {
     LaunchedEffect(vm.token) { if (vm.token != null) { vm.loadStudents(); vm.loadClasses(); vm.loadAttendance(); vm.loadPayments() } }
     Scaffold(bottomBar = {
         NavigationBar {
-            val items = if (vm.role == "Tutor") listOf("Dashboard", "Students", "Attendance", "Fees") else listOf("Home", "Attendance", "Fees", "Profile")
+            val items = if (vm.role == "Tutor") listOf("Dashboard", "Classes", "Students", "Attendance", "Fees") else listOf("Home", "Attendance", "Fees", "Profile")
             items.forEach { item ->
-                NavigationBarItem(selected = vm.page == item, onClick = { vm.page = item; when (item) { "Students" -> vm.loadStudents(); "Attendance" -> vm.loadAttendance(); "Fees" -> vm.loadPayments() } }, icon = {}, label = { Text(item) })
+                NavigationBarItem(selected = vm.page == item, onClick = { vm.page = item; when (item) { "Classes" -> vm.loadClasses(); "Students" -> vm.loadStudents(); "Attendance" -> vm.loadAttendance(); "Fees" -> vm.loadPayments(); "Profile" -> vm.loadStudents() } }, icon = {}, label = { Text(item) })
             }
         }
     }) { padding ->
@@ -130,10 +156,11 @@ private fun AppShell(vm: ClassMateViewModel) {
                 Spacer(Modifier.weight(1f)); TextButton(onClick = { vm.signOut() }) { Text("Sign out") }
             }
             when (vm.page) {
+                "Classes" -> ClassesPage(vm)
                 "Students" -> StudentsPage(vm)
                 "Attendance" -> AttendancePage(vm)
                 "Fees" -> FeesPage(vm)
-                "Profile" -> SimplePage("Profile", "Your linked student account and tutor contact details will appear here.")
+                "Profile" -> ProfilePage(vm)
                 "Home" -> FamilyHome(vm)
                 else -> DashboardPage(vm)
             }
@@ -155,26 +182,181 @@ private fun DashboardPage(vm: ClassMateViewModel) {
         Column(Modifier.padding(18.dp)) {
             Text("Get started", fontWeight = FontWeight.Bold)
             Text("Your classes, attendance and fee records are loaded from your ClassMate cloud account.", modifier = Modifier.padding(top = 8.dp), color = Ink.copy(alpha = .65f))
-            TextButton(onClick = { vm.page = "Students" }) { Text("Open students") }
+            Row {
+                TextButton(onClick = { vm.page = "Classes" }) { Text("Open classes") }
+                TextButton(onClick = { vm.page = "Students" }) { Text("Open students") }
+            }
         }
     }
     if (vm.message.isNotBlank()) Text(vm.message, color = Teal, modifier = Modifier.padding(top = 12.dp))
 }
 
 @Composable
-private fun StudentsPage(vm: ClassMateViewModel) {
-    var showAdd by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var fee by remember { mutableStateOf("0") }
-    Text("Students", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-    if (vm.role == "Tutor") TextButton(onClick = { showAdd = true }) { Text("＋ Add student") }
+private fun ClassesPage(vm: ClassMateViewModel) {
+    var showForm by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<ClassRecord?>(null) }
+    Text("Classes", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    TextButton(onClick = { editing = null; showForm = true }) { Text("＋ Add class") }
     Spacer(Modifier.height(12.dp))
-    if (vm.students.isEmpty()) Text("No student records yet. Add students from the tutor account.", color = Ink.copy(alpha = .65f))
+    if (vm.classes.isEmpty()) Text("No classes yet. Add your first class to organise students and fees.", color = Ink.copy(alpha = .65f))
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(vm.students) { s -> Card(colors = CardDefaults.cardColors(containerColor = Color.White)) { Column(Modifier.padding(16.dp)) { Text(s.name, fontWeight = FontWeight.SemiBold); Text(s.className ?: "No class", color = Ink.copy(alpha = .6f)) } } }
+        items(vm.classes) { classRecord ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier.fillMaxWidth().clickable { editing = classRecord; showForm = true }
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(classRecord.name, fontWeight = FontWeight.SemiBold)
+                            if (classRecord.subjects.isNotBlank()) Text(classRecord.subjects, color = Ink.copy(alpha = .6f))
+                            if (classRecord.scheduleText.isNotBlank()) Text(classRecord.scheduleText, color = Ink.copy(alpha = .6f))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("₹${classRecord.monthlyFee.asAmount()}", color = Teal, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = { editing = classRecord; showForm = true }, contentPadding = PaddingValues(0.dp)) { Text("Edit class") }
+                }
+            }
+        }
     }
-    if (showAdd) AlertDialog(onDismissRequest = { showAdd = false }, title = { Text("Add student") }, text = { Column { OutlinedTextField(name, { name = it }, label = { Text("Student name") }); OutlinedTextField(fee, { fee = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Monthly fee") }) } }, confirmButton = { TextButton(onClick = { val amount = fee.toDoubleOrNull(); if (name.isNotBlank() && amount != null) { vm.addStudent(name, amount); showAdd = false; name = "" } }) { Text("Save") } }, dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } })
+    if (showForm) ClassFormDialog(editing, { showForm = false }) { input -> vm.saveClass(editing?.id, input) }
     if (vm.message.isNotBlank()) Text(vm.message, color = Teal)
+}
+
+@Composable
+private fun ClassFormDialog(initial: ClassRecord?, onDismiss: () -> Unit, onSave: (ClassInput) -> Unit) {
+    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
+    var subjects by remember(initial) { mutableStateOf(initial?.subjects ?: "") }
+    var schedule by remember(initial) { mutableStateOf(initial?.scheduleText ?: "") }
+    var fee by remember(initial) { mutableStateOf(initial?.monthlyFee?.asAmount() ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add class" else "Edit class") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Class name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(subjects, { subjects = it }, label = { Text("Subjects") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(schedule, { schedule = it }, label = { Text("Schedule days and times") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(fee, { fee = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Monthly fee (₹)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && fee.toDoubleOrNull() != null,
+                onClick = {
+                    val amount = fee.toDoubleOrNull()
+                    if (name.isNotBlank() && amount != null) {
+                        onSave(ClassInput(name.trim(), subjects.trim(), schedule.trim(), amount))
+                        onDismiss()
+                    }
+                }
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun StudentsPage(vm: ClassMateViewModel) {
+    var query by remember { mutableStateOf("") }
+    var showForm by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Student?>(null) }
+    val filtered = vm.students.filter { student ->
+        query.isBlank() || listOf(student.name, student.className.orEmpty(), student.guardianName.orEmpty(), student.guardianPhone.orEmpty())
+            .any { it.contains(query.trim(), ignoreCase = true) }
+    }
+    Text("Students", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    if (vm.role == "Tutor") TextButton(onClick = { editing = null; showForm = true }) { Text("＋ Add student") }
+    OutlinedTextField(query, { query = it }, label = { Text("Search students") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    Spacer(Modifier.height(10.dp))
+    if (filtered.isEmpty()) Text(
+        if (vm.students.isEmpty()) "No student records yet. Add students from the tutor account." else "No students match your search.",
+        color = Ink.copy(alpha = .65f)
+    )
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(filtered) { s ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier.fillMaxWidth().clickable { editing = s; showForm = true }
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(s.name, fontWeight = FontWeight.SemiBold)
+                            Text(s.className ?: "No class", color = Ink.copy(alpha = .6f))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("₹${s.monthlyFee.asAmount()}", color = Teal, fontWeight = FontWeight.Bold)
+                    }
+                    val guardian = listOfNotNull(s.guardianName?.takeIf { it.isNotBlank() }, s.guardianPhone?.takeIf { it.isNotBlank() }).joinToString(" · ")
+                    if (guardian.isNotBlank()) Text("Guardian: $guardian", color = Ink.copy(alpha = .6f), modifier = Modifier.padding(top = 4.dp))
+                    TextButton(onClick = { editing = s; showForm = true }, contentPadding = PaddingValues(0.dp)) { Text("Edit profile") }
+                }
+            }
+        }
+    }
+    if (showForm) StudentFormDialog(vm, editing) { showForm = false }
+    if (vm.message.isNotBlank()) Text(vm.message, color = Teal)
+}
+
+@Composable
+private fun StudentFormDialog(vm: ClassMateViewModel, initial: Student?, onDismiss: () -> Unit) {
+    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
+    var classId by remember(initial) { mutableStateOf(initial?.classId) }
+    var fee by remember(initial) { mutableStateOf(initial?.monthlyFee?.asAmount() ?: "") }
+    var guardianName by remember(initial) { mutableStateOf(initial?.guardianName ?: "") }
+    var guardianPhone by remember(initial) { mutableStateOf(initial?.guardianPhone ?: "") }
+    var alternatePhone by remember(initial) { mutableStateOf(initial?.alternatePhone ?: "") }
+    var dateOfBirth by remember(initial) { mutableStateOf(initial?.dateOfBirth ?: "") }
+    var address by remember(initial) { mutableStateOf(initial?.address ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add student" else "Edit student") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Student name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Class", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { FilterChip(selected = classId == null, onClick = { classId = null }, label = { Text("No class") }) }
+                    items(vm.classes) { classRecord ->
+                        FilterChip(selected = classId == classRecord.id, onClick = { classId = classRecord.id }, label = { Text(classRecord.name) })
+                    }
+                }
+                OutlinedTextField(fee, { fee = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Monthly fee (₹)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(guardianName, { guardianName = it }, label = { Text("Guardian name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(guardianPhone, { guardianPhone = it.filter(Char::isDigit).take(10) }, label = { Text("Guardian phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(alternatePhone, { alternatePhone = it.filter(Char::isDigit).take(10) }, label = { Text("Alternate phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(dateOfBirth, { dateOfBirth = it.filter { c -> c.isDigit() || c == '-' }.take(10) }, label = { Text("Date of birth (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(address, { address = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && fee.toDoubleOrNull() != null,
+                onClick = {
+                    val amount = fee.toDoubleOrNull()
+                    if (name.isNotBlank() && amount != null) {
+                        vm.saveStudent(
+                            initial?.id,
+                            StudentInput(
+                                name = name.trim(),
+                                classId = classId,
+                                monthlyFee = amount,
+                                guardianName = guardianName.trim(),
+                                guardianPhone = guardianPhone,
+                                alternatePhone = alternatePhone,
+                                dateOfBirth = dateOfBirth.trim(),
+                                address = address.trim()
+                            )
+                        )
+                        onDismiss()
+                    }
+                }
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
@@ -310,8 +492,50 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun SimplePage(title: String, description: String) {
-    Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+private fun ProfilePage(vm: ClassMateViewModel) {
+    val student = vm.students.firstOrNull()
+    Text("Profile", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(12.dp))
-    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) { Text(description, Modifier.padding(18.dp), color = Ink.copy(alpha = .7f)) }
+    if (student == null) {
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+            Text("Your student profile will appear here once your tutor links your account.", Modifier.padding(18.dp), color = Ink.copy(alpha = .7f))
+        }
+    } else {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(student.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink)
+                        Text(student.className ?: "No class assigned", color = Ink.copy(alpha = .65f))
+                        ProfileLine("Date of birth", student.dateOfBirth)
+                        ProfileLine("Address", student.address)
+                        ProfileLine("Monthly fee", "₹${student.monthlyFee.asAmount()}")
+                    }
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Guardian contact", fontWeight = FontWeight.Bold, color = Ink)
+                        ProfileLine("Guardian", student.guardianName)
+                        ProfileLine("Phone", student.guardianPhone)
+                        ProfileLine("Alternate phone", student.alternatePhone)
+                    }
+                }
+            }
+        }
+    }
+    if (vm.message.isNotBlank()) Text(vm.message, color = Teal, modifier = Modifier.padding(top = 8.dp))
 }
+
+@Composable
+private fun ProfileLine(label: String, value: String?) {
+    if (!value.isNullOrBlank()) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(label, color = Ink.copy(alpha = .6f), modifier = Modifier.width(120.dp))
+            Text(value, fontWeight = FontWeight.Medium, color = Ink, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+private fun Double.asAmount(): String = if (this % 1.0 == 0.0) this.toLong().toString() else this.toString()

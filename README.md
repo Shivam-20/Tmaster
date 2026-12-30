@@ -11,12 +11,12 @@ Native Android client and Node.js/MongoDB API for the ClassMate tuition-centre p
 ## Implemented foundation
 
 - Jetpack Compose Android client with tutor, student, and parent sign-in roles.
-- Tutor dashboard, student directory and add flow, attendance marking, and payment recording.
-- Read-only family home, attendance, and payment views.
+- Tutor dashboard, class add/edit flow, searchable student directory with full add/edit profiles, attendance marking, and payment recording.
+- Read-only family home, attendance, fees, and profile views.
 - Express API with OTP sign-in, JWT authentication, role checks, request throttling, and tenant-scoped student, class, attendance, and payment endpoints.
 - MongoDB collections and indexes for local development and deployment.
 
-The current client is an MVP foundation. Class editing, student profile fields, fee dues and reminders, notices, multi-child parent switching, and onboarding are not implemented yet.
+The current client is an MVP foundation. Fee dues and reminders, notices, multi-child parent switching, and onboarding are not implemented yet.
 
 ## Start the backend
 
@@ -27,6 +27,10 @@ The current client is an MVP foundation. Class editing, student profile fields, 
 Docker Compose starts both API and MongoDB. MongoDB is mapped to host port `27017` for optional host-run development. Android emulator requests use `http://10.0.2.2:3000/` by default. Set `API_BASE_URL` in `local.properties` to change it.
 
 Sample accounts use the phone numbers in `backend/src/seed-dev.js`; the six-digit sign-in code is printed in the API log. These accounts and names are fictional.
+
+## Run backend tests
+
+From `backend/`, run `npm install` once and then `npm test`. The integration tests start a temporary in-memory MongoDB and cover authentication, classes, student profiles, attendance, and payments.
 
 ## Android build
 
