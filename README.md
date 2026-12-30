@@ -6,7 +6,7 @@ Native Android client and Node.js/MongoDB API for the ClassMate tuition-centre p
 
 - Android: Kotlin, Jetpack Compose, Retrofit, encrypted token storage.
 - API: Node.js, Express, MongoDB, JWT.
-- Local services: Docker Compose.
+- Hosting: Neon Functions (Node.js 24) with MongoDB Atlas for the hosted preview; Docker Compose for local development.
 
 ## Implemented foundation
 
@@ -24,9 +24,21 @@ The current client is an MVP foundation. Fee dues and reminders, notices, multi-
 2. Insert fictional local sample accounts with `docker compose exec api npm run seed:dev`.
 3. View the development OTP in the API log with `docker compose logs -f api`.
 
-Docker Compose starts both API and MongoDB. MongoDB is mapped to host port `27017` for optional host-run development. Android emulator requests use `http://10.0.2.2:3000/` by default. Set `API_BASE_URL` in `local.properties` to change it.
+Docker Compose starts both API and MongoDB. MongoDB is mapped to host port `27017` for optional host-run development. The Android client uses the hosted HTTPS API by default. To test against Docker Compose from an Android emulator, set `API_BASE_URL=http://10.0.2.2:3000/` in `local.properties`.
 
 Sample accounts use the phone numbers in `backend/src/seed-dev.js`; the six-digit sign-in code is printed in the API log. These accounts and names are fictional.
+
+## Hosted preview backend
+
+The preview API is deployed as a Neon Function and backed by MongoDB Atlas:
+
+- API base URL: `https://br-bitter-mud-bosdyohp-classmateapi.compute.c-11.us-east-2.aws.neon.tech/`
+- Health check: `GET /health`
+- MongoDB database: `classmate` with the fictional sample records from `seed-dev.js`.
+
+`backend/src/function.js` adapts the Express app to the Neon Functions `fetch` handler. Deploy an updated backend with the Neon CLI using `backend/src/function.js` as the source, setting `MONGODB_URI`, `MONGODB_DB`, `JWT_SECRET`, and OTP settings as function secrets.
+
+> The preview currently runs with `NODE_ENV=development`, so OTPs are written to the function logs instead of being sent by SMS. Configure `OTP_PROVIDER_URL` and `OTP_PROVIDER_TOKEN`, switch `NODE_ENV` to `production`, tighten the Atlas IP access list, and enable backups before using real student data.
 
 ## Run backend tests
 
@@ -44,5 +56,5 @@ Open this directory in Android Studio and let Gradle sync. The project targets A
 - Use HTTPS for the API and set a unique production `JWT_SECRET` with at least 32 characters.
 - Keep real student records, MongoDB connection strings, and credentials out of source control.
 - Database authorization is scoped through the authenticated tutor or linked student account.
-- No API or database has been deployed. Configure an HTTPS API host, managed MongoDB, provider credentials, backups, and monitoring before real student data is used.
+- A preview API and Atlas database are deployed for development. OTP delivery, Atlas network restrictions, backups, and monitoring still need production hardening before real student data is used.
 - A local Android SDK and Gradle toolchain are needed to build the APK. The GitHub Actions workflow builds a debug APK artifact from the repository.

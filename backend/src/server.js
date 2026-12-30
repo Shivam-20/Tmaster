@@ -11,6 +11,7 @@ import { requireAuth, requireTutor, signToken } from './auth.js';
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Error('JWT_SECRET must contain at least 32 characters.');
 
 const app = express();
+app.set('trust proxy', 1);
 const accounts = db.collection('accounts');
 const classes = db.collection('classes');
 const students = db.collection('students');
