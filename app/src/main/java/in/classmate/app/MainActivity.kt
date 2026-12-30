@@ -5,6 +5,7 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,6 +30,8 @@ import kotlinx.coroutines.launch
 private val Ink = Color(0xFF162B3D)
 private val Teal = Color(0xFF087E77)
 private val Canvas = Color(0xFFF8F7F0)
+private val PresentGreen = Color(0xFF177245)
+private val AbsentRed = Color(0xFFB42318)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -172,19 +178,104 @@ private fun StudentsPage(vm: ClassMateViewModel) {
 
 @Composable
 private fun AttendancePage(vm: ClassMateViewModel) {
-    val present = remember(vm.attendance, vm.students, vm.selectedClassId) { mutableStateMapOf<Long, Boolean>().apply { vm.students.filter { vm.selectedClassId == null || it.classId == vm.selectedClassId }.forEach { s -> put(s.id, vm.attendance.firstOrNull { it.studentId == s.id }?.present ?: true) } } }
+    val present = remember(vm.attendance, vm.students, vm.selectedClassId) {
+        mutableStateMapOf<Long, Boolean>().apply {
+            vm.students.filter { vm.selectedClassId == null || it.classId == vm.selectedClassId }
+                .forEach { student -> put(student.id, vm.attendance.firstOrNull { it.studentId == student.id }?.present ?: true) }
+        }
+    }
     Text("Attendance", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(8.dp))
     if (vm.role == "Tutor") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { vm.classes.forEach { c -> FilterChip(selected = vm.selectedClassId == c.id, onClick = { vm.selectedClassId = c.id; vm.loadAttendance() }, label = { Text(c.name) }) } }
-        Text("Today · ${LocalDate.now()}", color = Ink.copy(alpha = .6f), modifier = Modifier.padding(vertical = 8.dp))
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(end = 4.dp)
+        ) {
+            items(vm.classes) { classRecord ->
+                FilterChip(
+                    selected = vm.selectedClassId == classRecord.id,
+                    onClick = { vm.selectedClassId = classRecord.id; vm.loadAttendance() },
+                    label = { Text(classRecord.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+        }
+        Text(
+            "Today · ${LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy"))}",
+            color = Ink.copy(alpha = .65f),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)
+        )
     }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (vm.role == "Tutor") items(vm.students.filter { vm.selectedClassId == null || it.classId == vm.selectedClassId }) { student -> Card(colors = CardDefaults.cardColors(containerColor = Color.White)) { Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Text(student.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Switch(checked = present[student.id] ?: true, onCheckedChange = { present[student.id] = it }) } } }
-        else items(vm.attendance) { row -> Card(colors = CardDefaults.cardColors(containerColor = Color.White)) { Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(row.name ?: row.subject, fontWeight = FontWeight.SemiBold); Text(row.subject, color = Ink.copy(alpha = .6f)) }; Text(if (row.present) "Present" else "Absent", color = if (row.present) Teal else Color(0xFFB5473D)) } } }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+        if (vm.role == "Tutor") items(vm.students.filter { vm.selectedClassId == null || it.classId == vm.selectedClassId }) { student ->
+            val isPresent = present[student.id] ?: true
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        student.name,
+                        Modifier.weight(1f),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AttendanceMarkButton("P", "Present for ${student.name}", isPresent, PresentGreen) { present[student.id] = true }
+                        AttendanceMarkButton("A", "Absent for ${student.name}", !isPresent, AbsentRed) { present[student.id] = false }
+                    }
+                }
+            }
+        } else items(vm.attendance) { row ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(row.name ?: row.subject, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(row.subject, color = Ink.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(
+                        if (row.present) "Present" else "Absent",
+                        color = if (row.present) PresentGreen else AbsentRed,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
     }
-    if (vm.role == "Tutor") Button(onClick = { vm.saveTodayAttendance(present) }, modifier = Modifier.fillMaxWidth()) { Text("Save attendance") }
-    if (vm.message.isNotBlank()) Text(vm.message, color = Teal)
+    if (vm.role == "Tutor") {
+        Button(onClick = { vm.saveTodayAttendance(present) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Save attendance") }
+    }
+    if (vm.message.isNotBlank()) Text(vm.message, color = Teal, modifier = Modifier.padding(top = 6.dp))
+}
+
+@Composable
+private fun AttendanceMarkButton(label: String, description: String, selected: Boolean, color: Color, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.width(42.dp).height(38.dp).semantics { contentDescription = description },
+        shape = RoundedCornerShape(11.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (selected) color else Color.White,
+            contentColor = if (selected) Color.White else color
+        ),
+        border = BorderStroke(1.dp, color.copy(alpha = if (selected) 1f else .45f)),
+        contentPadding = PaddingValues(0.dp)
+    ) {
+        Text(label, fontWeight = FontWeight.Bold)
+    }
 }
 
 @Composable
