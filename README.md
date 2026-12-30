@@ -18,6 +18,10 @@ Native Android client and Node.js/MongoDB API for the ClassMate tuition-centre p
 
 The current client is an MVP foundation. Fee dues and reminders, notices, multi-child parent switching, and onboarding are not implemented yet.
 
+## Design
+
+[ClassMate — Android UI Redesign (Penpot)](https://design.penpot.app/#/workspace?team-id=e7772416-37f3-8062-8009-28380f96cdad&file-id=48990264-9594-81a5-8009-2d54c37f90d1&page-id=48990264-9594-81a5-8009-2d54c37f90d2): 18 screen boards (C01–C18) on the Screens page, plus colour, type and component references on the Foundations page. Opening it requires access to the Penpot team.
+
 ## Start the backend
 
 1. Run `docker compose up --build` from this directory. MongoDB stores its data in the `classmate_mongo` Docker volume.
