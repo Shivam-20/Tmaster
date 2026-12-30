@@ -1,4 +1,4 @@
-package in.classmate.app
+package `in`.classmate.app
 
 import com.google.gson.annotations.SerializedName
 import okhttp3.OkHttpClient
