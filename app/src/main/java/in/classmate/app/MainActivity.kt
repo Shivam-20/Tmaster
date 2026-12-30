@@ -4,8 +4,10 @@ import android.os.Bundle
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,22 +16,44 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -38,6 +62,14 @@ private val Teal = Color(0xFF087E77)
 private val Canvas = Color(0xFFF8F7F0)
 private val PresentGreen = Color(0xFF177245)
 private val AbsentRed = Color(0xFFB42318)
+private val CardWhite = Color(0xFFFFFFFF)
+private val BodyText = Color(0xFF4D606A)
+private val MutedText = Color(0xFF75858C)
+private val LineBorder = Color(0xFFE3E9E4)
+private val Track = Color(0xFFEEF1EA)
+private val TealSoft = Color(0xFFE4F2F0)
+private val SeafoamSoft = Color(0xFFE7F3EC)
+private val CoralSoft = Color(0xFFFBEAE8)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +84,12 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
     var otp by mutableStateOf("")
     var username by mutableStateOf("")
     var password by mutableStateOf("")
+    var authError by mutableStateOf("")
+    var authFieldError by mutableStateOf("")
+    var authInfo by mutableStateOf("")
+    var authLoading by mutableStateOf(false)
+    var codeSent by mutableStateOf(false)
+    var otpSentCount by mutableIntStateOf(0)
     var role by mutableStateOf(tokenStore.readRole() ?: "Tutor")
     var token by mutableStateOf(tokenStore.read())
     var page by mutableStateOf(if (role == "Tutor") "Dashboard" else "Home")
@@ -72,9 +110,21 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
         return error.message ?: fallback
     }
 
+    fun clearAuthFeedback() { authError = ""; authFieldError = ""; authInfo = "" }
+    fun resetCodeFlow() { codeSent = false; otp = ""; otpSentCount = 0; clearAuthFeedback() }
     fun requestCode() = viewModelScope.launch {
-        try { api.requestOtp(OtpRequest(phone, role.lowercase())); message = "Code sent if this account is registered." }
-        catch (e: Exception) { message = errorText(e, "Could not request a code.") }
+        clearAuthFeedback()
+        if (phone.length != 10) { authFieldError = "Enter a valid 10-digit mobile number."; return@launch }
+        authLoading = true
+        try {
+            api.requestOtp(OtpRequest(phone, role.lowercase()))
+            codeSent = true
+            otpSentCount += 1
+            authInfo = "Code sent to +91 ${formatMobile(phone)}."
+        } catch (e: Exception) {
+            if (e is retrofit2.HttpException && e.code() == 429) authError = errorText(e, "Wait before requesting another code.")
+            else authError = errorText(e, "Could not request a code.")
+        } finally { authLoading = false }
     }
     private fun applySession(result: AuthResponse) {
         val label = result.account.role.replaceFirstChar { it.uppercase() }
@@ -83,15 +133,37 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
         tokenStore.write(result.token, label)
         page = if (label == "Tutor") "Dashboard" else "Home"
         message = ""
+        authLoading = false
+        otp = ""
+        codeSent = false
+        otpSentCount = 0
+        clearAuthFeedback()
         loadStudents(); loadClasses(); loadAttendance(); loadPayments()
     }
     fun signIn() = viewModelScope.launch {
+        clearAuthFeedback()
+        if (otp.length != 6) { authFieldError = "Enter the 6-digit code."; return@launch }
+        authLoading = true
         try { applySession(api.verifyOtp(VerifyRequest(phone, role.lowercase(), otp))) }
-        catch (e: Exception) { message = errorText(e, "Sign-in failed.") }
+        catch (e: Exception) {
+            if (e is retrofit2.HttpException && e.code() == 401) {
+                authError = "That code is invalid or expired. Request a new code and try again."
+                authFieldError = "Code is invalid or expired."
+            } else authError = errorText(e, "Sign-in failed.")
+        } finally { authLoading = false }
     }
     fun signInWithPassword() = viewModelScope.launch {
+        if (username.isBlank() || password.isEmpty()) return@launch
+        clearAuthFeedback()
+        authLoading = true
         try { applySession(api.login(LoginRequest(username.trim(), password))) }
-        catch (e: Exception) { message = errorText(e, "Sign-in failed.") }
+        catch (e: Exception) {
+            if (e is retrofit2.HttpException && e.code() == 401) {
+                authError = "That username and password don't match. Check both and try again."
+                authFieldError = "Incorrect password. Try again or use an OTP code."
+            } else if (e is java.io.IOException) authError = "We couldn't reach ClassMate. Check your connection and try again."
+            else authError = errorText(e, "Sign-in failed.")
+        } finally { authLoading = false }
     }
     fun loadStudents() = viewModelScope.launch {
         try { students = api.students(bearer()) }
@@ -138,32 +210,419 @@ private fun ClassMateApp(vm: ClassMateViewModel = viewModel()) {
 
 @Composable
 private fun SignIn(vm: ClassMateViewModel) {
-    var codeRequested by remember { mutableStateOf(false) }
     var usePassword by remember { mutableStateOf(true) }
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text("▤  ClassMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Ink)
-        Spacer(Modifier.height(8.dp)); Text("A calmer way to run your tuition centre.", color = Ink.copy(alpha = .65f))
-        Spacer(Modifier.height(24.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = usePassword, onClick = { usePassword = true; vm.message = "" }, label = { Text("Password") })
-            FilterChip(selected = !usePassword, onClick = { usePassword = false; vm.message = "" }, label = { Text("OTP code") })
-        }
+    var showPassword by remember { mutableStateOf(false) }
+    var resendSeconds by remember { mutableIntStateOf(0) }
+    var expirySeconds by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(vm.otpSentCount) {
+        if (vm.otpSentCount > 0) { resendSeconds = 45; expirySeconds = 300 }
+    }
+    LaunchedEffect(vm.codeSent) {
+        if (!vm.codeSent) { resendSeconds = 0; expirySeconds = 0 }
+    }
+    LaunchedEffect(resendSeconds) {
+        if (resendSeconds > 0) { delay(1000); resendSeconds -= 1 }
+    }
+    LaunchedEffect(expirySeconds) {
+        if (expirySeconds > 0) { delay(1000); expirySeconds -= 1 }
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(Canvas)
+            .statusBarsPadding().navigationBarsPadding().imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 28.dp, end = 28.dp, top = 28.dp, bottom = 24.dp)
+    ) {
         if (usePassword) {
-            OutlinedTextField(vm.username, { vm.username = it.filterNot(Char::isWhitespace).take(40) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 14.dp))
-            OutlinedTextField(vm.password, { vm.password = it.take(128) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
-            Button(onClick = { vm.signInWithPassword() }, enabled = vm.username.isNotBlank() && vm.password.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { Text("Sign in") }
-        } else {
-            Spacer(Modifier.height(6.dp)); Text("Continue as", fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 12.dp)) {
-                listOf("Tutor", "Student", "Parent").forEach { item -> FilterChip(selected = vm.role == item, onClick = { vm.role = item }, label = { Text(item) }) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(Teal), contentAlignment = Alignment.Center) {
+                    GlyphIcon(Glyph.Brand, Color.White, size = 28.dp)
+                }
+                Spacer(Modifier.width(16.dp))
+                Text("ClassMate", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
             }
-            OutlinedTextField(vm.phone, { vm.phone = it.filter(Char::isDigit).take(10) }, label = { Text("Registered mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            if (codeRequested) OutlinedTextField(vm.otp, { vm.otp = it.filter(Char::isDigit).take(6) }, label = { Text("6-digit code") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
-            Button(onClick = { if (codeRequested) vm.signIn() else { vm.requestCode(); codeRequested = true } }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { Text(if (codeRequested) "Verify and continue" else "Send sign-in code") }
+            Spacer(Modifier.height(10.dp))
+            Text("A calmer way to run your tuition centre.", color = BodyText, fontSize = 14.sp)
+        } else {
+            Text("ClassMate", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
-        if (vm.message.isNotBlank()) Text(vm.message, color = Teal, modifier = Modifier.padding(top = 12.dp))
+
+        Spacer(Modifier.height(32.dp))
+        SignInMethodSwitch(usePassword, onSelect = { usePassword = it; vm.clearAuthFeedback() })
+
+        if (vm.authError.isNotBlank()) {
+            Spacer(Modifier.height(16.dp))
+            AuthErrorBanner(vm.authError)
+            Spacer(Modifier.height(16.dp))
+        } else {
+            Spacer(Modifier.height(24.dp))
+        }
+
+        if (usePassword) {
+            AuthTextField(
+                label = "Username",
+                value = vm.username,
+                onValueChange = { vm.username = it.filterNot(Char::isWhitespace).take(40); vm.clearAuthFeedback() },
+                leading = Glyph.User,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next)
+            )
+            Spacer(Modifier.height(16.dp))
+            AuthTextField(
+                label = "Password",
+                value = vm.password,
+                onValueChange = { vm.password = it.take(128); vm.clearAuthFeedback() },
+                leading = Glyph.Lock,
+                trailing = {
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable { showPassword = !showPassword },
+                        contentAlignment = Alignment.Center
+                    ) { GlyphIcon(if (showPassword) Glyph.EyeOff else Glyph.Eye, if (vm.authFieldError.isNotBlank()) AbsentRed else MutedText, size = 20.dp) }
+                },
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                isError = vm.authFieldError.isNotBlank(),
+                helper = if (vm.authFieldError.isNotBlank()) vm.authFieldError else "Use your ClassMate username, not your mobile number.",
+                helperIsError = vm.authFieldError.isNotBlank(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done)
+            )
+            Spacer(Modifier.height(24.dp))
+            AppPrimaryButton(
+                text = "Sign in",
+                onClick = { vm.signInWithPassword() },
+                enabled = vm.username.isNotBlank() && vm.password.isNotEmpty(),
+                loading = vm.authLoading
+            )
+            Spacer(Modifier.height(4.dp))
+            if (vm.authError.isNotBlank()) {
+                CenterLink("Sign in with a one-time code instead") { usePassword = false; vm.clearAuthFeedback() }
+            } else {
+                Text(
+                    "Having trouble signing in? Contact your centre admin.",
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    color = MutedText, fontSize = 12.sp, lineHeight = 17.sp, textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            Text("Continue as", color = BodyText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            RoleRow(vm.role, enabled = !vm.codeSent) { vm.role = it; vm.clearAuthFeedback() }
+            Spacer(Modifier.height(16.dp))
+            val phoneError = !vm.codeSent && vm.authFieldError.isNotBlank()
+            AuthTextField(
+                label = "Registered mobile",
+                value = vm.phone,
+                onValueChange = { vm.phone = it.filter(Char::isDigit).take(10); vm.clearAuthFeedback() },
+                prefix = "+91",
+                enabled = !vm.codeSent,
+                isError = phoneError,
+                helper = if (phoneError) vm.authFieldError else "We'll text a 6-digit code to this number.",
+                helperIsError = phoneError,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done)
+            )
+            Spacer(Modifier.height(20.dp))
+            if (!vm.codeSent) {
+                AppPrimaryButton(
+                    text = "Send sign-in code",
+                    onClick = { vm.requestCode() },
+                    enabled = vm.phone.length == 10,
+                    loading = vm.authLoading
+                )
+            } else {
+                Text("6-digit code", color = BodyText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                OtpBoxes(
+                    value = vm.otp,
+                    isError = vm.authFieldError.isNotBlank(),
+                    onValueChange = { vm.otp = it.filter(Char::isDigit).take(6); vm.clearAuthFeedback() }
+                )
+                Spacer(Modifier.height(7.dp))
+                if (vm.authFieldError.isNotBlank()) {
+                    Text(vm.authFieldError, color = AbsentRed, fontSize = 11.5.sp, lineHeight = 15.sp)
+                } else if (expirySeconds > 0) {
+                    val minutes = expirySeconds / 60
+                    val seconds = expirySeconds % 60
+                    Text("Code expires in $minutes:${seconds.toString().padStart(2, '0')}.", color = MutedText, fontSize = 11.5.sp)
+                } else {
+                    Text("Code expired. Request a new code.", color = AbsentRed, fontSize = 11.5.sp)
+                }
+                Spacer(Modifier.height(20.dp))
+                AppPrimaryButton(
+                    text = "Verify & continue",
+                    onClick = { vm.signIn() },
+                    enabled = vm.otp.length == 6,
+                    loading = vm.authLoading
+                )
+                Spacer(Modifier.height(4.dp))
+                CenterLink("Change number") { vm.resetCodeFlow() }
+                Spacer(Modifier.height(8.dp))
+                if (vm.authInfo.isNotBlank()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(18.dp).clip(RoundedCornerShape(9.dp)).background(SeafoamSoft), contentAlignment = Alignment.Center) {
+                            Text("✓", color = PresentGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(vm.authInfo, color = PresentGreen, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                val canResend = resendSeconds == 0 && !vm.authLoading
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = canResend) { vm.requestCode() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (resendSeconds > 0) "Didn't receive it? Resend code in 0:${resendSeconds.toString().padStart(2, '0')}" else "Didn't receive it? Resend code",
+                        color = if (resendSeconds == 0) Teal else MutedText,
+                        fontSize = 12.sp, fontWeight = if (resendSeconds == 0) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(28.dp))
+        PrivacyNote()
     }
 }
+
+private enum class Glyph { User, Lock, Eye, EyeOff, Alert, Brand }
+
+@Composable
+private fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) {
+    Canvas(modifier.size(size)) {
+        val s = this.size.minDimension
+        val strokeWidth = s * 0.095f
+        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (glyph) {
+            Glyph.User -> {
+                drawCircle(tint, radius = s * 0.17f, center = Offset(s * 0.5f, s * 0.30f), style = stroke)
+                val body = Path().apply {
+                    moveTo(s * 0.20f, s * 0.84f)
+                    quadraticBezierTo(s * 0.5f, s * 0.50f, s * 0.80f, s * 0.84f)
+                }
+                drawPath(body, tint, style = stroke)
+            }
+            Glyph.Lock -> {
+                drawRoundRect(tint, topLeft = Offset(s * 0.22f, s * 0.45f), size = Size(s * 0.56f, s * 0.40f), cornerRadius = CornerRadius(s * 0.10f), style = stroke)
+                val shackle = Path().apply {
+                    moveTo(s * 0.34f, s * 0.46f)
+                    lineTo(s * 0.34f, s * 0.36f)
+                    cubicTo(s * 0.34f, s * 0.12f, s * 0.66f, s * 0.12f, s * 0.66f, s * 0.36f)
+                    lineTo(s * 0.66f, s * 0.46f)
+                }
+                drawPath(shackle, tint, style = stroke)
+                drawCircle(tint, radius = s * 0.055f, center = Offset(s * 0.5f, s * 0.65f))
+            }
+            Glyph.Eye, Glyph.EyeOff -> {
+                val eye = Path().apply {
+                    moveTo(s * 0.10f, s * 0.5f)
+                    cubicTo(s * 0.30f, s * 0.22f, s * 0.70f, s * 0.22f, s * 0.90f, s * 0.5f)
+                    cubicTo(s * 0.70f, s * 0.78f, s * 0.30f, s * 0.78f, s * 0.10f, s * 0.5f)
+                }
+                drawPath(eye, tint, style = stroke)
+                drawCircle(tint, radius = s * 0.14f, center = Offset(s * 0.5f, s * 0.5f), style = stroke)
+                if (glyph == Glyph.EyeOff) drawLine(tint, Offset(s * 0.18f, s * 0.18f), Offset(s * 0.82f, s * 0.82f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+            }
+            Glyph.Alert -> {
+                drawCircle(tint, radius = s * 0.42f, center = Offset(s * 0.5f, s * 0.5f), style = stroke)
+                drawLine(tint, Offset(s * 0.5f, s * 0.28f), Offset(s * 0.5f, s * 0.54f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                drawCircle(tint, radius = s * 0.045f, center = Offset(s * 0.5f, s * 0.72f))
+            }
+            Glyph.Brand -> {
+                val c = CornerRadius(s * 0.06f)
+                val q = s * 0.36f
+                drawRoundRect(tint, topLeft = Offset(s * 0.08f, s * 0.08f), size = Size(q, q), cornerRadius = c)
+                drawRoundRect(tint, topLeft = Offset(s * 0.56f, s * 0.08f), size = Size(q, q), cornerRadius = c)
+                drawRoundRect(tint, topLeft = Offset(s * 0.08f, s * 0.56f), size = Size(q, q), cornerRadius = c)
+                drawRoundRect(tint, topLeft = Offset(s * 0.56f, s * 0.56f), size = Size(q, q), cornerRadius = c)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignInMethodSwitch(usePassword: Boolean, onSelect: (Boolean) -> Unit) {
+    Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp)).background(Track).padding(2.dp)) {
+        Row(Modifier.fillMaxSize()) {
+            listOf(true to "Password", false to "OTP code").forEach { (password, label) ->
+                val selected = usePassword == password
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) CardWhite else Color.Transparent)
+                        .then(if (selected) Modifier.border(1.dp, LineBorder, RoundedCornerShape(14.dp)) else Modifier)
+                        .clickable { onSelect(password) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) Teal else BodyText)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthErrorBanner(body: String) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CoralSoft).padding(14.dp), verticalAlignment = Alignment.Top) {
+        GlyphIcon(Glyph.Alert, AbsentRed, size = 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text("We couldn't sign you in", color = AbsentRed, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(3.dp))
+            Text(body, color = Ink, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+@Composable
+private fun AuthTextField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    leading: Glyph? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    isError: Boolean = false,
+    helper: String? = null,
+    helperIsError: Boolean = false,
+    enabled: Boolean = true,
+    prefix: String? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier) {
+        Text(label, color = BodyText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = enabled,
+            singleLine = true,
+            textStyle = TextStyle(color = if (enabled) Ink else MutedText, fontSize = 15.sp),
+            cursorBrush = SolidColor(Teal),
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            modifier = Modifier.fillMaxWidth().height(52.dp).onFocusChanged { focused = it.isFocused },
+            decorationBox = { inner ->
+                Row(
+                    Modifier.fillMaxSize()
+                        .background(if (enabled) CardWhite else Track, RoundedCornerShape(16.dp))
+                        .border(1.dp, when { isError -> AbsentRed; focused -> Teal; else -> LineBorder }, RoundedCornerShape(16.dp))
+                        .padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (leading != null) {
+                        GlyphIcon(leading, if (isError) AbsentRed else MutedText, size = 19.dp)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    if (prefix != null) {
+                        Text(prefix, color = BodyText, fontSize = 15.sp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { inner() }
+                    if (trailing != null) trailing()
+                }
+            }
+        )
+        if (helper != null) {
+            Spacer(Modifier.height(5.dp))
+            Text(helper, color = if (helperIsError) AbsentRed else MutedText, fontSize = 11.5.sp, lineHeight = 15.sp)
+        }
+    }
+}
+
+@Composable
+private fun OtpBoxes(value: String, onValueChange: (String) -> Unit, isError: Boolean) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(6) { index ->
+                val digit = value.getOrNull(index)?.toString().orEmpty()
+                val active = index == value.length && value.length < 6 && !isError
+                Box(
+                    Modifier.weight(1f).height(54.dp)
+                        .background(CardWhite, RoundedCornerShape(14.dp))
+                        .border(1.dp, when { isError -> AbsentRed; active -> Teal; else -> LineBorder }, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) { Text(digit, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink) }
+            }
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(color = Color.Transparent, fontSize = 1.sp),
+            cursorBrush = SolidColor(Color.Transparent),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            modifier = Modifier.matchParentSize().focusRequester(focusRequester)
+        )
+    }
+}
+
+@Composable
+private fun RoleRow(role: String, enabled: Boolean, onSelect: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Tutor", "Student", "Parent").forEach { item ->
+            val selected = role == item
+            Box(
+                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
+                    .background(if (selected) TealSoft else CardWhite)
+                    .border(1.dp, if (selected) Teal else LineBorder, RoundedCornerShape(14.dp))
+                    .clickable(enabled = enabled) { onSelect(item) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(item, color = if (selected) Teal else BodyText, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppPrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean, loading: Boolean = false, modifier: Modifier = Modifier) {
+    Button(
+        onClick = onClick,
+        enabled = enabled && !loading,
+        modifier = modifier.fillMaxWidth().height(52.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Teal,
+            contentColor = Color.White,
+            disabledContainerColor = Teal.copy(alpha = 0.35f),
+            disabledContentColor = Color.White
+        ),
+        contentPadding = PaddingValues(0.dp)
+    ) {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun CenterLink(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = Teal, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun PrivacyNote() {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(TealSoft).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        GlyphIcon(Glyph.Lock, Teal, size = 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Text("Only you and your centre can see your records.", color = Ink, fontSize = 12.5.sp, lineHeight = 17.sp)
+    }
+}
+
+private fun formatMobile(phone: String): String = if (phone.length == 10) "${phone.take(5)} ${phone.drop(5)}" else phone
 
 @Composable
 private fun AppShell(vm: ClassMateViewModel) {
