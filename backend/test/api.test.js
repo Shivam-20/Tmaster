@@ -33,13 +33,14 @@ before(async () => {
   const { app } = await import('../src/server.js');
   const dbModule = await import('../src/db.js');
   const { signToken } = await import('../src/auth.js');
+  const { hashPassword } = await import('../src/password.js');
   db = dbModule.db;
   mongoClient = dbModule.mongoClient;
 
   accounts = {
-    tutor: { id: 1, name: 'Tutor One', phone: '9000000000', role: 'tutor', active: true, tutor_id: null, student_id: null },
-    student: { id: 2, name: 'Aarav Sharma', phone: '9000000011', role: 'student', active: true, tutor_id: 1, student_id: 1 },
-    parent: { id: 3, name: 'Neha Sharma', phone: '9000000001', role: 'parent', active: true, tutor_id: 1, student_id: 1 },
+    tutor: { id: 1, name: 'Tutor One', phone: '9000000000', username: 'tutor', password_hash: await hashPassword('Tutor@1234'), role: 'tutor', active: true, tutor_id: null, student_id: null },
+    student: { id: 2, name: 'Aarav Sharma', phone: '9000000011', username: 'aarav', password_hash: await hashPassword('Aarav@1234'), role: 'student', active: true, tutor_id: 1, student_id: 1 },
+    parent: { id: 3, name: 'Neha Sharma', phone: '9000000001', username: 'neha', password_hash: await hashPassword('Neha@1234'), role: 'parent', active: true, tutor_id: 1, student_id: 1 },
     otherTutor: { id: 4, name: 'Tutor Two', phone: '9000000004', role: 'tutor', active: true, tutor_id: null, student_id: null },
   };
   await db.collection('accounts').insertMany(Object.values(accounts));
@@ -62,6 +63,29 @@ describe('ClassMate API', () => {
     assert.equal(result.status, 401);
     const bad = await call('GET', '/api/v1/classes', 'not-a-token');
     assert.equal(bad.status, 401);
+  });
+
+  it('signs in with username and password', async () => {
+    const ok = await call('POST', '/api/v1/auth/login', null, { username: 'Tutor', password: 'Tutor@1234' });
+    assert.equal(ok.status, 200);
+    assert.ok(ok.data.token);
+    assert.equal(ok.data.account.role, 'tutor');
+    assert.equal(ok.data.account.username, undefined);
+    assert.equal(ok.data.account.password_hash, undefined);
+    const classes = await call('GET', '/api/v1/classes', ok.data.token);
+    assert.equal(classes.status, 200);
+
+    const student = await call('POST', '/api/v1/auth/login', null, { username: 'aarav', password: 'Aarav@1234' });
+    assert.equal(student.status, 200);
+    assert.equal(student.data.account.role, 'student');
+
+    const wrong = await call('POST', '/api/v1/auth/login', null, { username: 'tutor', password: 'Wrong@1234' });
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.data.error, 'Invalid username or password.');
+    const missing = await call('POST', '/api/v1/auth/login', null, { username: 'nobody', password: 'Tutor@1234' });
+    assert.equal(missing.status, 401);
+    const empty = await call('POST', '/api/v1/auth/login', null, { username: '', password: '' });
+    assert.equal(empty.status, 400);
   });
 
   it('lets a tutor add and edit a class', async () => {

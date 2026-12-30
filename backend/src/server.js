@@ -7,8 +7,10 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { db, nextId } from './db.js';
 import { requireAuth, requireTutor, signToken } from './auth.js';
+import { hashPassword, verifyPassword } from './password.js';
 
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Error('JWT_SECRET must contain at least 32 characters.');
+const dummyPasswordHash = await hashPassword('classmate-unused-password');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -183,6 +185,18 @@ app.post('/api/v1/auth/verify-otp', async (req, res, next) => {
       return res.status(401).json({ error: 'Code is invalid or expired.' });
     }
     await accounts.updateOne({ _id: account._id }, { $set: { otp_hash: null, otp_expires_at: null, otp_attempts: 0 } });
+    res.json({ token: signToken(account), account: { id: account.id, name: account.name, role: account.role } });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/v1/auth/login', async (req, res, next) => {
+  try {
+    const username = cleanText(req.body.username, 80).toLowerCase();
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    if (!username || !password || password.length > 200) return res.status(400).json({ error: 'Enter username and password.' });
+    const account = await accounts.findOne({ username, active: true });
+    const valid = await verifyPassword(password, account?.password_hash ?? dummyPasswordHash);
+    if (!account || !account.password_hash || !valid) return res.status(401).json({ error: 'Invalid username or password.' });
     res.json({ token: signToken(account), account: { id: account.id, name: account.name, role: account.role } });
   } catch (error) { next(error); }
 });

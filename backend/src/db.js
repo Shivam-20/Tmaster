@@ -10,6 +10,7 @@ export const db = mongoClient.db(dbName);
 
 await Promise.all([
   db.collection('accounts').createIndex({ phone: 1, role: 1 }, { unique: true }),
+  db.collection('accounts').createIndex({ username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } }),
   db.collection('classes').createIndex({ tutor_id: 1, active: 1, name: 1 }),
   db.collection('students').createIndex({ tutor_id: 1, class_id: 1, active: 1, name: 1 }),
   db.collection('attendance').createIndex({ student_id: 1, attendance_date: 1, subject: 1 }, { unique: true }),

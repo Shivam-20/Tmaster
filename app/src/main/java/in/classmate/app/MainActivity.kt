@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,6 +50,8 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
     private val tokenStore = TokenStore(application)
     var phone by mutableStateOf("")
     var otp by mutableStateOf("")
+    var username by mutableStateOf("")
+    var password by mutableStateOf("")
     var role by mutableStateOf(tokenStore.readRole() ?: "Tutor")
     var token by mutableStateOf(tokenStore.read())
     var page by mutableStateOf(if (role == "Tutor") "Dashboard" else "Home")
@@ -73,11 +76,22 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
         try { api.requestOtp(OtpRequest(phone, role.lowercase())); message = "Code sent if this account is registered." }
         catch (e: Exception) { message = errorText(e, "Could not request a code.") }
     }
+    private fun applySession(result: AuthResponse) {
+        val label = result.account.role.replaceFirstChar { it.uppercase() }
+        role = label
+        token = result.token
+        tokenStore.write(result.token, label)
+        page = if (label == "Tutor") "Dashboard" else "Home"
+        message = ""
+        loadStudents(); loadClasses(); loadAttendance(); loadPayments()
+    }
     fun signIn() = viewModelScope.launch {
-        try {
-            val result = api.verifyOtp(VerifyRequest(phone, role.lowercase(), otp))
-            token = result.token; tokenStore.write(result.token, role); page = if (role == "Tutor") "Dashboard" else "Home"; loadStudents(); loadClasses(); loadAttendance(); loadPayments()
-        } catch (e: Exception) { message = errorText(e, "Sign-in failed.") }
+        try { applySession(api.verifyOtp(VerifyRequest(phone, role.lowercase(), otp))) }
+        catch (e: Exception) { message = errorText(e, "Sign-in failed.") }
+    }
+    fun signInWithPassword() = viewModelScope.launch {
+        try { applySession(api.login(LoginRequest(username.trim(), password))) }
+        catch (e: Exception) { message = errorText(e, "Sign-in failed.") }
     }
     fun loadStudents() = viewModelScope.launch {
         try { students = api.students(bearer()) }
@@ -125,16 +139,28 @@ private fun ClassMateApp(vm: ClassMateViewModel = viewModel()) {
 @Composable
 private fun SignIn(vm: ClassMateViewModel) {
     var codeRequested by remember { mutableStateOf(false) }
+    var usePassword by remember { mutableStateOf(true) }
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
         Text("▤  ClassMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Ink)
         Spacer(Modifier.height(8.dp)); Text("A calmer way to run your tuition centre.", color = Ink.copy(alpha = .65f))
-        Spacer(Modifier.height(28.dp)); Text("Continue as", fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 12.dp)) {
-            listOf("Tutor", "Student", "Parent").forEach { item -> FilterChip(selected = vm.role == item, onClick = { vm.role = item }, label = { Text(item) }) }
+        Spacer(Modifier.height(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = usePassword, onClick = { usePassword = true; vm.message = "" }, label = { Text("Password") })
+            FilterChip(selected = !usePassword, onClick = { usePassword = false; vm.message = "" }, label = { Text("OTP code") })
         }
-        OutlinedTextField(vm.phone, { vm.phone = it.filter(Char::isDigit).take(10) }, label = { Text("Registered mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        if (codeRequested) OutlinedTextField(vm.otp, { vm.otp = it.filter(Char::isDigit).take(6) }, label = { Text("6-digit code") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
-        Button(onClick = { if (codeRequested) vm.signIn() else { vm.requestCode(); codeRequested = true } }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { Text(if (codeRequested) "Verify and continue" else "Send sign-in code") }
+        if (usePassword) {
+            OutlinedTextField(vm.username, { vm.username = it.filterNot(Char::isWhitespace).take(40) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 14.dp))
+            OutlinedTextField(vm.password, { vm.password = it.take(128) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            Button(onClick = { vm.signInWithPassword() }, enabled = vm.username.isNotBlank() && vm.password.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { Text("Sign in") }
+        } else {
+            Spacer(Modifier.height(6.dp)); Text("Continue as", fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 12.dp)) {
+                listOf("Tutor", "Student", "Parent").forEach { item -> FilterChip(selected = vm.role == item, onClick = { vm.role = item }, label = { Text(item) }) }
+            }
+            OutlinedTextField(vm.phone, { vm.phone = it.filter(Char::isDigit).take(10) }, label = { Text("Registered mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (codeRequested) OutlinedTextField(vm.otp, { vm.otp = it.filter(Char::isDigit).take(6) }, label = { Text("6-digit code") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            Button(onClick = { if (codeRequested) vm.signIn() else { vm.requestCode(); codeRequested = true } }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { Text(if (codeRequested) "Verify and continue" else "Send sign-in code") }
+        }
         if (vm.message.isNotBlank()) Text(vm.message, color = Teal, modifier = Modifier.padding(top = 12.dp))
     }
 }

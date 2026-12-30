@@ -13,6 +13,7 @@ import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
+data class LoginRequest(val username: String, val password: String)
 data class OtpRequest(val phone: String, val role: String)
 data class VerifyRequest(val phone: String, val role: String, val code: String)
 data class AuthResponse(val token: String, val account: Account)
@@ -59,6 +60,7 @@ data class AttendanceSave(val classId: Long, val date: String, val subject: Stri
 data class PaymentCreate(val studentId: Long, val period: String, val amount: Double, val method: String)
 
 interface ClassMateApi {
+    @POST("api/v1/auth/login") suspend fun login(@Body request: LoginRequest): AuthResponse
     @POST("api/v1/auth/request-otp") suspend fun requestOtp(@Body request: OtpRequest)
     @POST("api/v1/auth/verify-otp") suspend fun verifyOtp(@Body request: VerifyRequest): AuthResponse
     @GET("api/v1/students") suspend fun students(@Header("Authorization") token: String, @Query("q") query: String? = null, @Query("classId") classId: Long? = null): List<Student>
