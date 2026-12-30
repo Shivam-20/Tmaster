@@ -1,4 +1,4 @@
-package in.classmate.app
+package `in`.classmate.app
 
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
