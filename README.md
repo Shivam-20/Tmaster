@@ -24,7 +24,7 @@ The current client is an MVP foundation. Fee dues and reminders, notices, multi-
 2. Insert fictional local sample accounts with `docker compose exec api npm run seed:dev`.
 3. View the development OTP in the API log with `docker compose logs -f api`.
 
-Docker Compose starts both API and MongoDB. MongoDB is mapped to host port `27017` for optional host-run development. The Android client uses the hosted HTTPS API by default. To test against Docker Compose from an Android emulator, set `API_BASE_URL=http://10.0.2.2:3000/` in `local.properties`.
+Docker Compose starts both API and MongoDB. MongoDB is mapped to host port `27017` for optional host-run development. The hosted HTTPS API URL is embedded in `app/src/main/java/in/classmate/app/Api.kt`. To test against Docker Compose from an Android emulator, set `API_BASE_URL=http://10.0.2.2:3000/` in `local.properties` to override it.
 
 Sample accounts use the phone numbers in `backend/src/seed-dev.js`; the six-digit sign-in code is printed in the API log. These accounts and names are fictional.
 

@@ -75,8 +75,13 @@ interface ClassMateApi {
 }
 
 object Api {
+    const val BASE_URL = "https://br-bitter-mud-bosdyohp-classmateapi.compute.c-11.us-east-2.aws.neon.tech/"
+
+    private val effectiveBaseUrl: String
+        get() = BuildConfig.API_BASE_URL.ifBlank { BASE_URL }
+
     val client: ClassMateApi by lazy {
-        Retrofit.Builder().baseUrl(BuildConfig.API_BASE_URL)
+        Retrofit.Builder().baseUrl(effectiveBaseUrl)
             .client(OkHttpClient.Builder().build())
             .addConverterFactory(GsonConverterFactory.create(GsonBuilder().serializeNulls().create()))
             .build()

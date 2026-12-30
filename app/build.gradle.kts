@@ -20,8 +20,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-        val apiBase = appLocalProperties.getProperty("API_BASE_URL") ?: (project.findProperty("API_BASE_URL") as String?) ?: "https://br-bitter-mud-bosdyohp-classmateapi.compute.c-11.us-east-2.aws.neon.tech/"
-        buildConfigField("String", "API_BASE_URL", "\"$apiBase\"")
+        val apiOverride = appLocalProperties.getProperty("API_BASE_URL") ?: (project.findProperty("API_BASE_URL") as String?) ?: ""
+        buildConfigField("String", "API_BASE_URL", "\"$apiOverride\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
