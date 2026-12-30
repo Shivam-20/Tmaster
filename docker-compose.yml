@@ -6,8 +6,8 @@ services:
       PORT: 3000
       JWT_SECRET: ${JWT_SECRET:-local-dev-secret-replace-this-before-deploying-123456789}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-12h}
-      MONGODB_URI: mongodb://mongo:27017
-      MONGODB_DB: classmate
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017}
+      MONGODB_DB: ${MONGODB_DB:-classmate}
       OTP_TTL_SECONDS: ${OTP_TTL_SECONDS:-300}
       OTP_PROVIDER_URL: ${OTP_PROVIDER_URL:-}
       OTP_PROVIDER_TOKEN: ${OTP_PROVIDER_TOKEN:-}
