@@ -6,35 +6,26 @@ services:
       PORT: 3000
       JWT_SECRET: ${JWT_SECRET:-local-dev-secret-replace-this-before-deploying-123456789}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-12h}
-      DB_HOST: mysql
-      DB_PORT: 3306
-      DB_NAME: classmate
-      DB_USER: classmate
-      DB_PASSWORD: classmate_local_only
+      MONGODB_URI: mongodb://mongo:27017
+      MONGODB_DB: classmate
       OTP_TTL_SECONDS: ${OTP_TTL_SECONDS:-300}
       OTP_PROVIDER_URL: ${OTP_PROVIDER_URL:-}
       OTP_PROVIDER_TOKEN: ${OTP_PROVIDER_TOKEN:-}
     ports:
       - "3000:3000"
     depends_on:
-      mysql:
+      mongo:
         condition: service_healthy
-  mysql:
-    image: mysql:8.4
-    environment:
-      MYSQL_DATABASE: classmate
-      MYSQL_USER: classmate
-      MYSQL_PASSWORD: classmate_local_only
-      MYSQL_ROOT_PASSWORD: local_root_only
+  mongo:
+    image: mongo:8.0
     ports:
-      - "3307:3306"
+      - "27017:27017"
     volumes:
-      - classmate_mysql:/var/lib/mysql
-      - ./backend/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+      - classmate_mongo:/data/db
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-plocal_root_only"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
-      timeout: 3s
+      timeout: 5s
       retries: 20
 volumes:
-  classmate_mysql:
+  classmate_mongo:
