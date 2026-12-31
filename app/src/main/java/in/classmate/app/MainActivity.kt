@@ -224,14 +224,18 @@ private fun AppShell(vm: ClassMateViewModel) {
                 vm.classFormOpen -> DsClassFormScreen(vm, vm.editingClass)
                 vm.studentFormOpen -> DsStudentFormScreen(vm, vm.editingStudent)
                 vm.page == "Dashboard" -> DsDashboardScreen(vm, Modifier.fillMaxSize())
-                vm.page == "Attendance" -> DsAttendanceScreen(vm, Modifier.fillMaxSize())
+                vm.page == "Attendance" -> if (vm.role == "Tutor") {
+                    DsAttendanceScreen(vm, Modifier.fillMaxSize())
+                } else {
+                    DsFamilyAttendanceScreen(vm, Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 12.dp))
+                }
                 else -> Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 12.dp)) {
                     when (vm.page) {
                         "Classes" -> DsClassesScreen(vm)
                         "Students" -> DsStudentsScreen(vm)
-                        "Fees" -> DsFeesScreen(vm)
-                        "Profile" -> ProfilePage(vm)
-                        "Home" -> FamilyHome(vm)
+                        "Fees" -> if (vm.role == "Tutor") DsFeesScreen(vm) else DsFamilyFeesScreen(vm)
+                        "Profile" -> DsProfileScreen(vm)
+                        "Home" -> DsFamilyHomeScreen(vm)
                         else -> DsDashboardScreen(vm, Modifier.fillMaxSize())
                     }
                 }
