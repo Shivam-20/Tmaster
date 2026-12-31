@@ -61,6 +61,10 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
     var payments by mutableStateOf<List<PaymentRecord>>(emptyList())
     var selectedClassId by mutableStateOf<Long?>(null)
     var message by mutableStateOf("")
+    var dataLoading by mutableStateOf(false)
+    private var pendingLoads = 0
+    private fun beginLoad() { pendingLoads += 1; dataLoading = true }
+    private fun endLoad() { pendingLoads = (pendingLoads - 1).coerceAtLeast(0); dataLoading = pendingLoads > 0 }
     private val api = Api.client
     private fun bearer() = "Bearer ${token.orEmpty()}"
     private fun errorText(error: Exception, fallback: String): String {
@@ -94,17 +98,31 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
         catch (e: Exception) { message = errorText(e, "Sign-in failed.") }
     }
     fun loadStudents() = viewModelScope.launch {
+        beginLoad()
         try { students = api.students(bearer()) }
         catch (e: Exception) { message = errorText(e, "Could not load students.") }
+        finally { endLoad() }
     }
     fun loadClasses() = viewModelScope.launch {
+        beginLoad()
         try {
             classes = api.classes(bearer())
             if (selectedClassId == null || classes.none { it.id == selectedClassId }) selectedClassId = classes.firstOrNull()?.id
         } catch (e: Exception) { message = errorText(e, "Could not load classes.") }
+        finally { endLoad() }
     }
-    fun loadAttendance() = viewModelScope.launch { try { attendance = api.attendance(bearer(), if (role == "Tutor") LocalDate.now().toString() else null, if (role == "Tutor") selectedClassId else null) } catch (e: Exception) { message = errorText(e, "Could not load attendance.") } }
-    fun loadPayments() = viewModelScope.launch { try { payments = api.payments(bearer()) } catch (e: Exception) { message = errorText(e, "Could not load fees.") } }
+    fun loadAttendance() = viewModelScope.launch {
+        beginLoad()
+        try { attendance = api.attendance(bearer(), if (role == "Tutor") LocalDate.now().toString() else null, if (role == "Tutor") selectedClassId else null) }
+        catch (e: Exception) { message = errorText(e, "Could not load attendance.") }
+        finally { endLoad() }
+    }
+    fun loadPayments() = viewModelScope.launch {
+        beginLoad()
+        try { payments = api.payments(bearer()) }
+        catch (e: Exception) { message = errorText(e, "Could not load fees.") }
+        finally { endLoad() }
+    }
     fun signOut() { tokenStore.clear(); token = null; page = "Dashboard"; message = "" }
     fun saveClass(id: Long?, input: ClassInput) = viewModelScope.launch {
         try {
@@ -168,27 +186,36 @@ private fun SignIn(vm: ClassMateViewModel) {
 @Composable
 private fun AppShell(vm: ClassMateViewModel) {
     LaunchedEffect(vm.token) { if (vm.token != null) { vm.loadStudents(); vm.loadClasses(); vm.loadAttendance(); vm.loadPayments() } }
-    Scaffold(bottomBar = {
-        NavigationBar {
-            val items = if (vm.role == "Tutor") listOf("Dashboard", "Classes", "Students", "Attendance", "Fees") else listOf("Home", "Attendance", "Fees", "Profile")
-            items.forEach { item ->
-                NavigationBarItem(selected = vm.page == item, onClick = { vm.page = item; when (item) { "Classes" -> vm.loadClasses(); "Students" -> vm.loadStudents(); "Attendance" -> vm.loadAttendance(); "Fees" -> vm.loadPayments(); "Profile" -> vm.loadStudents() } }, icon = {}, label = { Text(item) })
+    val items = if (vm.role == "Tutor") listOf("Dashboard", "Classes", "Students", "Attendance", "Fees") else listOf("Home", "Attendance", "Fees", "Profile")
+    Scaffold(
+        containerColor = DsCanvas,
+        bottomBar = {
+            DsBottomNav(items, vm.page) { item ->
+                vm.page = item
+                when (item) {
+                    "Classes" -> vm.loadClasses()
+                    "Students" -> vm.loadStudents()
+                    "Attendance" -> vm.loadAttendance()
+                    "Fees" -> vm.loadPayments()
+                    "Profile" -> vm.loadStudents()
+                }
             }
         }
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("ClassMate", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink)
-                Spacer(Modifier.weight(1f)); TextButton(onClick = { vm.signOut() }) { Text("Sign out") }
-            }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
             when (vm.page) {
-                "Classes" -> ClassesPage(vm)
-                "Students" -> StudentsPage(vm)
-                "Attendance" -> AttendancePage(vm)
-                "Fees" -> FeesPage(vm)
-                "Profile" -> ProfilePage(vm)
-                "Home" -> FamilyHome(vm)
-                else -> DashboardPage(vm)
+                "Dashboard" -> DsDashboardScreen(vm, Modifier.fillMaxSize())
+                "Attendance" -> DsAttendanceScreen(vm, Modifier.fillMaxSize())
+                else -> Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 12.dp)) {
+                    when (vm.page) {
+                        "Classes" -> ClassesPage(vm)
+                        "Students" -> StudentsPage(vm)
+                        "Fees" -> FeesPage(vm)
+                        "Profile" -> ProfilePage(vm)
+                        "Home" -> FamilyHome(vm)
+                        else -> DsDashboardScreen(vm, Modifier.fillMaxSize())
+                    }
+                }
             }
         }
     }
@@ -221,33 +248,43 @@ private fun DashboardPage(vm: ClassMateViewModel) {
 private fun ClassesPage(vm: ClassMateViewModel) {
     var showForm by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ClassRecord?>(null) }
-    Text("Classes", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-    TextButton(onClick = { editing = null; showForm = true }) { Text("＋ Add class") }
-    Spacer(Modifier.height(12.dp))
-    if (vm.classes.isEmpty()) Text("No classes yet. Add your first class to organise students and fees.", color = Ink.copy(alpha = .65f))
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(vm.classes) { classRecord ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                modifier = Modifier.fillMaxWidth().clickable { editing = classRecord; showForm = true }
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(classRecord.name, fontWeight = FontWeight.SemiBold)
-                            if (classRecord.subjects.isNotBlank()) Text(classRecord.subjects, color = Ink.copy(alpha = .6f))
-                            if (classRecord.scheduleText.isNotBlank()) Text(classRecord.scheduleText, color = Ink.copy(alpha = .6f))
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Classes", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink)
+                if (vm.classes.isNotEmpty()) Text("${vm.classes.size} ${if (vm.classes.size == 1) "class" else "classes"}", style = MaterialTheme.typography.bodySmall, color = Ink.copy(alpha = .6f))
+            }
+            DsRoundIconButton(DsIcon.Plus, "Add class", onClick = { editing = null; showForm = true })
+        }
+        Spacer(Modifier.height(12.dp))
+        if (vm.classes.isEmpty()) {
+            DsEmptyClasses { editing = null; showForm = true }
+        } else {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+                items(vm.classes) { classRecord ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().clickable { editing = classRecord; showForm = true }
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(classRecord.name, fontWeight = FontWeight.SemiBold)
+                                    if (classRecord.subjects.isNotBlank()) Text(classRecord.subjects, color = Ink.copy(alpha = .6f))
+                                    if (classRecord.scheduleText.isNotBlank()) Text(classRecord.scheduleText, color = Ink.copy(alpha = .6f))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text("₹${classRecord.monthlyFee.asAmount()}", color = Teal, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(onClick = { editing = classRecord; showForm = true }, contentPadding = PaddingValues(0.dp)) { Text("Edit class") }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text("₹${classRecord.monthlyFee.asAmount()}", color = Teal, fontWeight = FontWeight.Bold)
                     }
-                    TextButton(onClick = { editing = classRecord; showForm = true }, contentPadding = PaddingValues(0.dp)) { Text("Edit class") }
                 }
             }
         }
+        if (vm.message.isNotBlank()) Text(vm.message, color = Teal, modifier = Modifier.padding(top = 8.dp))
     }
     if (showForm) ClassFormDialog(editing, { showForm = false }) { input -> vm.saveClass(editing?.id, input) }
-    if (vm.message.isNotBlank()) Text(vm.message, color = Teal)
 }
 
 @Composable
@@ -292,38 +329,48 @@ private fun StudentsPage(vm: ClassMateViewModel) {
         query.isBlank() || listOf(student.name, student.className.orEmpty(), student.guardianName.orEmpty(), student.guardianPhone.orEmpty())
             .any { it.contains(query.trim(), ignoreCase = true) }
     }
-    Text("Students", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-    if (vm.role == "Tutor") TextButton(onClick = { editing = null; showForm = true }) { Text("＋ Add student") }
-    OutlinedTextField(query, { query = it }, label = { Text("Search students") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    Spacer(Modifier.height(10.dp))
-    if (filtered.isEmpty()) Text(
-        if (vm.students.isEmpty()) "No student records yet. Add students from the tutor account." else "No students match your search.",
-        color = Ink.copy(alpha = .65f)
-    )
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(filtered) { s ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                modifier = Modifier.fillMaxWidth().clickable { editing = s; showForm = true }
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(s.name, fontWeight = FontWeight.SemiBold)
-                            Text(s.className ?: "No class", color = Ink.copy(alpha = .6f))
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Students", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink)
+                if (vm.students.isNotEmpty()) Text("${vm.students.size} students · ${vm.classes.size} classes", style = MaterialTheme.typography.bodySmall, color = Ink.copy(alpha = .6f))
+            }
+            if (vm.role == "Tutor") DsRoundIconButton(DsIcon.Plus, "Add student", onClick = { editing = null; showForm = true })
+        }
+        Spacer(Modifier.height(10.dp))
+        DsSearchField(query, { query = it })
+        Spacer(Modifier.height(12.dp))
+        if (vm.students.isEmpty()) {
+            Text("No student records yet. Add students from the tutor account.", color = Ink.copy(alpha = .65f), modifier = Modifier.padding(top = 24.dp))
+        } else if (filtered.isEmpty()) {
+            DsEmptyStudentsSearch(query) { query = "" }
+        } else {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+                items(filtered) { s ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().clickable { editing = s; showForm = true }
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(s.name, fontWeight = FontWeight.SemiBold)
+                                    Text(s.className ?: "No class", color = Ink.copy(alpha = .6f))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text("₹${s.monthlyFee.asAmount()}", color = Teal, fontWeight = FontWeight.Bold)
+                            }
+                            val guardian = listOfNotNull(s.guardianName?.takeIf { it.isNotBlank() }, s.guardianPhone?.takeIf { it.isNotBlank() }).joinToString(" · ")
+                            if (guardian.isNotBlank()) Text("Guardian: $guardian", color = Ink.copy(alpha = .6f), modifier = Modifier.padding(top = 4.dp))
+                            TextButton(onClick = { editing = s; showForm = true }, contentPadding = PaddingValues(0.dp)) { Text("Edit profile") }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text("₹${s.monthlyFee.asAmount()}", color = Teal, fontWeight = FontWeight.Bold)
                     }
-                    val guardian = listOfNotNull(s.guardianName?.takeIf { it.isNotBlank() }, s.guardianPhone?.takeIf { it.isNotBlank() }).joinToString(" · ")
-                    if (guardian.isNotBlank()) Text("Guardian: $guardian", color = Ink.copy(alpha = .6f), modifier = Modifier.padding(top = 4.dp))
-                    TextButton(onClick = { editing = s; showForm = true }, contentPadding = PaddingValues(0.dp)) { Text("Edit profile") }
                 }
             }
         }
+        if (vm.message.isNotBlank()) Text(vm.message, color = Teal, modifier = Modifier.padding(top = 8.dp))
     }
     if (showForm) StudentFormDialog(vm, editing) { showForm = false }
-    if (vm.message.isNotBlank()) Text(vm.message, color = Teal)
 }
 
 @Composable
@@ -520,7 +567,10 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 @Composable
 private fun ProfilePage(vm: ClassMateViewModel) {
     val student = vm.students.firstOrNull()
-    Text("Profile", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Profile", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+        DsRoundIconButton(DsIcon.SignOut, "Sign out", onClick = { vm.signOut() })
+    }
     Spacer(Modifier.height(12.dp))
     if (student == null) {
         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
