@@ -100,6 +100,10 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
     var selectedClassId by mutableStateOf<Long?>(null)
     var message by mutableStateOf("")
     var dataLoading by mutableStateOf(false)
+    var classFormOpen by mutableStateOf(false)
+    var editingClass by mutableStateOf<ClassRecord?>(null)
+    var studentFormOpen by mutableStateOf(false)
+    var editingStudent by mutableStateOf<Student?>(null)
     private var pendingLoads = 0
     private fun beginLoad() { pendingLoads += 1; dataLoading = true }
     private fun endLoad() { pendingLoads = (pendingLoads - 1).coerceAtLeast(0); dataLoading = pendingLoads > 0 }
@@ -195,27 +199,37 @@ class ClassMateViewModel(application: Application) : AndroidViewModel(applicatio
         catch (e: Exception) { message = errorText(e, "Could not load fees.") }
         finally { endLoad() }
     }
-    fun signOut() { tokenStore.clear(); token = null; page = "Dashboard"; message = "" }
-    fun saveClass(id: Long?, input: ClassInput) = viewModelScope.launch {
+    fun signOut() { tokenStore.clear(); token = null; page = "Dashboard"; message = ""; classFormOpen = false; studentFormOpen = false; editingClass = null; editingStudent = null }
+    fun saveClass(id: Long?, input: ClassInput, onDone: (Boolean) -> Unit = {}) = viewModelScope.launch {
         try {
             if (id == null) api.addClass(bearer(), input) else api.updateClass(bearer(), id, input)
-            loadClasses(); message = if (id == null) "Class added." else "Class updated."
-        } catch (e: Exception) { message = errorText(e, "Could not save class.") }
+            loadClasses(); message = if (id == null) "Class added." else "Class updated."; onDone(true)
+        } catch (e: Exception) { message = errorText(e, "Could not save class."); onDone(false) }
     }
-    fun saveStudent(id: Long?, input: StudentInput) = viewModelScope.launch {
+    fun saveStudent(id: Long?, input: StudentInput, onDone: (Boolean) -> Unit = {}) = viewModelScope.launch {
         try {
             if (id == null) api.addStudent(bearer(), input) else api.updateStudent(bearer(), id, input)
-            loadStudents(); message = if (id == null) "Student added." else "Student updated."
-        } catch (e: Exception) { message = errorText(e, "Could not save student.") }
+            loadStudents(); message = if (id == null) "Student added." else "Student updated."; onDone(true)
+        } catch (e: Exception) { message = errorText(e, "Could not save student."); onDone(false) }
     }
     fun saveTodayAttendance(present: Map<Long, Boolean>) = viewModelScope.launch {
         val classId = selectedClassId ?: return@launch
         try { api.saveAttendance(bearer(), AttendanceSave(classId, LocalDate.now().toString(), records = present.map { AttendanceRow(it.key, it.value) })); loadAttendance(); message = "Attendance saved." }
         catch (e: Exception) { message = errorText(e, "Could not save attendance.") }
     }
-    fun addPayment(studentId: Long, amount: Double) = viewModelScope.launch {
-        try { api.addPayment(bearer(), PaymentCreate(studentId, YearMonth.now().toString(), amount, "cash")); loadPayments(); message = "Payment recorded." }
-        catch (e: Exception) { message = errorText(e, "Could not record payment.") }
+    fun addPayment(
+        studentId: Long,
+        amount: Double,
+        method: String = "cash",
+        period: String = YearMonth.now().toString(),
+        onDone: (Boolean) -> Unit = {}
+    ) = viewModelScope.launch {
+        try {
+            api.addPayment(bearer(), PaymentCreate(studentId, period, amount, method.lowercase()))
+            loadPayments(); message = "Payment recorded."; onDone(true)
+        } catch (e: Exception) {
+            message = errorText(e, "Could not record payment."); onDone(false)
+        }
     }
 }
 
@@ -646,30 +660,35 @@ private fun formatMobile(phone: String): String = if (phone.length == 10) "${pho
 private fun AppShell(vm: ClassMateViewModel) {
     LaunchedEffect(vm.token) { if (vm.token != null) { vm.loadStudents(); vm.loadClasses(); vm.loadAttendance(); vm.loadPayments() } }
     val items = if (vm.role == "Tutor") listOf("Dashboard", "Classes", "Students", "Attendance", "Fees") else listOf("Home", "Attendance", "Fees", "Profile")
+    val formOpen = vm.classFormOpen || vm.studentFormOpen
     Scaffold(
         containerColor = DsCanvas,
         bottomBar = {
-            DsBottomNav(items, vm.page) { item ->
-                vm.page = item
-                when (item) {
-                    "Classes" -> vm.loadClasses()
-                    "Students" -> vm.loadStudents()
-                    "Attendance" -> vm.loadAttendance()
-                    "Fees" -> vm.loadPayments()
-                    "Profile" -> vm.loadStudents()
+            if (!formOpen) {
+                DsBottomNav(items, vm.page) { item ->
+                    vm.page = item
+                    when (item) {
+                        "Classes" -> vm.loadClasses()
+                        "Students" -> vm.loadStudents()
+                        "Attendance" -> vm.loadAttendance()
+                        "Fees" -> vm.loadPayments()
+                        "Profile" -> vm.loadStudents()
+                    }
                 }
             }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when (vm.page) {
-                "Dashboard" -> DsDashboardScreen(vm, Modifier.fillMaxSize())
-                "Attendance" -> DsAttendanceScreen(vm, Modifier.fillMaxSize())
+            when {
+                vm.classFormOpen -> DsClassFormScreen(vm, vm.editingClass)
+                vm.studentFormOpen -> DsStudentFormScreen(vm, vm.editingStudent)
+                vm.page == "Dashboard" -> DsDashboardScreen(vm, Modifier.fillMaxSize())
+                vm.page == "Attendance" -> DsAttendanceScreen(vm, Modifier.fillMaxSize())
                 else -> Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 12.dp)) {
                     when (vm.page) {
-                        "Classes" -> ClassesPage(vm)
-                        "Students" -> StudentsPage(vm)
-                        "Fees" -> FeesPage(vm)
+                        "Classes" -> DsClassesScreen(vm)
+                        "Students" -> DsStudentsScreen(vm)
+                        "Fees" -> DsFeesScreen(vm)
                         "Profile" -> ProfilePage(vm)
                         "Home" -> FamilyHome(vm)
                         else -> DsDashboardScreen(vm, Modifier.fillMaxSize())

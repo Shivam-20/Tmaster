@@ -66,7 +66,7 @@ internal val DsGreenSoft = Color(0xFFE7F3EC)
 internal val DsAmberSoft = Color(0xFFFBF1DF)
 internal val DsRedSoft = Color(0xFFFBEAE8)
 
-internal enum class DsIcon { Dashboard, Classes, Students, Attendance, Fees, Home, Profile, SignOut, Plus, Search, Close, ChevronRight, Calendar, UserPlus, Check, Lock }
+internal enum class DsIcon { Dashboard, Classes, Students, Attendance, Fees, Home, Profile, SignOut, Plus, Search, Close, ChevronRight, Calendar, Clock, Back, UserPlus, Check, Lock }
 
 @Composable
 internal fun DsIconView(icon: DsIcon, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) {
@@ -176,6 +176,20 @@ internal fun DsIconView(icon: DsIcon, tint: Color, modifier: Modifier = Modifier
                 drawLine(tint, Offset(s * 0.67f, s * 0.13f), Offset(s * 0.67f, s * 0.28f), sw, StrokeCap.Round)
                 drawLine(tint, Offset(s * 0.15f, s * 0.42f), Offset(s * 0.85f, s * 0.42f), sw, StrokeCap.Round)
             }
+            DsIcon.Clock -> {
+                drawCircle(tint, s * 0.35f, Offset(s * 0.5f, s * 0.5f), style = stroke)
+                drawLine(tint, Offset(s * 0.5f, s * 0.5f), Offset(s * 0.5f, s * 0.3f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(s * 0.5f, s * 0.5f), Offset(s * 0.66f, s * 0.58f), sw, StrokeCap.Round)
+            }
+            DsIcon.Back -> {
+                drawLine(tint, Offset(s * 0.82f, s * 0.5f), Offset(s * 0.2f, s * 0.5f), sw, StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(s * 0.42f, s * 0.28f)
+                    lineTo(s * 0.2f, s * 0.5f)
+                    lineTo(s * 0.42f, s * 0.72f)
+                }
+                drawPath(arrow, tint, style = stroke)
+            }
             DsIcon.UserPlus -> {
                 drawCircle(tint, s * 0.14f, Offset(s * 0.37f, s * 0.31f), style = stroke)
                 val body = Path().apply {
@@ -279,7 +293,7 @@ internal fun DsSkeletonBox(modifier: Modifier, alpha: Float, shape: androidx.com
 }
 
 @Composable
-internal fun DsSearchField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun DsSearchField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Search students") {
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value,
@@ -297,7 +311,7 @@ internal fun DsSearchField(value: String, onValueChange: (String) -> Unit, modif
                 DsIconView(DsIcon.Search, if (focused) DsTeal else DsMuted, size = 20.dp)
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Text("Search students", color = DsMuted, fontSize = 14.sp)
+                    if (value.isEmpty()) Text(placeholder, color = DsMuted, fontSize = 14.sp)
                     inner()
                 }
                 if (value.isNotEmpty()) {
@@ -553,7 +567,7 @@ internal fun DsEmptyStudentsSearch(query: String, onClear: () -> Unit) {
     }
 }
 
-private fun studentInitials(name: String): String {
+internal fun studentInitials(name: String): String {
     val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2)
     return if (parts.isEmpty()) "?" else parts.joinToString("") { it.first().uppercase() }
 }
