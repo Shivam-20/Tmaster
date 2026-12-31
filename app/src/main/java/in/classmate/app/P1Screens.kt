@@ -53,7 +53,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private fun formatMoneyAmount(value: Double): String {
+internal fun formatMoneyAmount(value: Double): String {
     val format = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN"))
     format.maximumFractionDigits = if (value % 1.0 == 0.0) 0 else 2
     format.minimumFractionDigits = 0
@@ -67,12 +67,12 @@ private fun formatMoneyNumber(value: Double): String {
     return format.format(value)
 }
 
-private fun feedbackColor(message: String): Color {
+internal fun feedbackColor(message: String): Color {
     val text = message.lowercase(Locale.US)
     return if (listOf("could not", "invalid", "required", "must ", "not found", "don't match", "does not", "failed", "unable").any { it in text }) DsRed else DsGreen
 }
 
-private fun formatPeriodLong(period: String): String {
+internal fun formatPeriodLong(period: String): String {
     return runCatching {
         YearMonth.parse(period).format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US))
     }.getOrDefault(period)
@@ -84,7 +84,7 @@ private fun formatPeriodShort(period: String): String {
     }.getOrDefault(period)
 }
 
-private fun formatPaymentMethod(method: String): String = when (method.lowercase(Locale.US)) {
+internal fun formatPaymentMethod(method: String): String = when (method.lowercase(Locale.US)) {
     "cash" -> "Cash"
     "upi" -> "UPI"
     "bank" -> "Bank"
@@ -92,14 +92,14 @@ private fun formatPaymentMethod(method: String): String = when (method.lowercase
     else -> method.replaceFirstChar { it.uppercase(Locale.US) }
 }
 
-private fun formatDob(iso: String): String {
+internal fun formatDob(iso: String): String {
     if (iso.isBlank()) return ""
     return runCatching {
         LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.US))
     }.getOrDefault(iso)
 }
 
-private fun subjectPreview(subjects: String): String {
+internal fun subjectPreview(subjects: String): String {
     val clean = subjects.trim()
     if (clean.isEmpty()) return "No subjects listed"
     val parts = clean.split(Regex("[,;/&·]")).map { it.trim() }.filter { it.isNotEmpty() }
@@ -108,12 +108,12 @@ private fun subjectPreview(subjects: String): String {
 
 private fun phoneDigits(raw: String): String = raw.filter(Char::isDigit).take(10)
 
-private fun formatPhoneInput(raw: String): String {
+internal fun formatPhoneInput(raw: String): String {
     val digits = phoneDigits(raw)
     return if (digits.length > 5) digits.take(5) + " " + digits.drop(5) else digits
 }
 
-private fun pluralize(count: Int, singular: String, plural: String): String = "$count ${if (count == 1) singular else plural}"
+internal fun pluralize(count: Int, singular: String, plural: String): String = "$count ${if (count == 1) singular else plural}"
 
 @Composable
 private fun DsFieldLabel(text: String) {
